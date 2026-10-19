@@ -29,10 +29,10 @@ All under `/api/auth` (`src/routes/authRoutes.js`). Every public endpoint runs a
 
 | Method | Path | Auth | Controller fn | Notes |
 |---|---|---|---|---|
-| `POST` | `/register` | public | `register` | `validateRegister`. Creates an `Identity` + unverified `User` profile + the account holder's own `RiderProfile` + OTP. Optionally takes `category` (`SCHOOL`/`UNIVERSITY`/`OFFICE`) and `details` (what that category asks for, e.g. `{ grade }`), validated by `validateSignupDetails` and seeded onto that rider — see [`PROFILES.md`](PROFILES.md) §8. Both optional, so a client released before they existed still registers; Google sign-in never carries them and the app collects them on first launch. Duplicate email ⇒ 409 `code: 'EMAIL_IN_USE'`; if the match is the caller's own `User` profile and the submitted password is correct, adds `canSignIn: true`. |
-| `POST` | `/verify-email` | public | `verifyEmail` | 6-digit OTP. |
-| `POST` | `/resend-verification-otp` | public | `resendVerificationOtp` | **No validator** — see §9. |
-| `POST` | `/login` | public | `login` | Accepts `identifier`/`email` + `password` (+ optional `audience`). Unverified ⇒ 403 `requiresVerification`, not a generic failure. A driver code as `identifier` bypasses `Identity` entirely — see §4. |
+| `POST` | `/register` | public | `register` | `validateRegister`. **Atomic: writes only a `PendingRegistration` and emails an OTP.** No `Identity`, `User` or `RiderProfile` exists until `/verify-email` succeeds (§8). Returns `201 { requiresVerification, email, resendAvailableInSeconds }`, with no `user` and no tokens. Registering again while pending replaces the pending details and sends a fresh code (inside the resend cooldown it is a no-op). Optionally takes `category` (`SCHOOL`/`UNIVERSITY`/`OFFICE`) and `details` (what that category asks for, e.g. `{ grade }`), validated by `validateSignupDetails` and seeded onto that rider — see [`PROFILES.md`](PROFILES.md) §8. Both optional, so a client released before they existed still registers; Google sign-in never carries them and the app collects them on first launch. Duplicate email ⇒ 409 `code: 'EMAIL_IN_USE'`; if the match is the caller's own `User` profile and the submitted password is correct, adds `canSignIn: true`. |
+| `POST` | `/verify-email` | public | `verifyEmail` | 6-digit OTP. For a pending sign-up this **creates** the `Identity` (verified) + `User` + `RiderProfile` and signs the person in (`200` + tokens + `user`). Errors: `404 REGISTRATION_NOT_FOUND` (expired or never registered), `400 OTP_EXPIRED` / `OTP_UNAVAILABLE`, `400 ALREADY_VERIFIED`, `429` after 5 wrong codes, `409 EMAIL_IN_USE`. Also verifies a legacy unverified `Identity`. |
+| `POST` | `/resend-verification-otp` | public | `resendVerificationOtp` | **No validator** — see §9. Issues a new code for a pending sign-up (or a legacy unverified `Identity`). Cooldown `AUTH_RESEND_COOLDOWN_MS` (default 60 s): inside it `429 { code: 'RESEND_COOLDOWN', retryAfterSeconds }` + `Retry-After`. Success is `200 { resendAvailableInSeconds }` (plus `developmentOtp` only under the dev echo flag). Verified email ⇒ `200 { alreadyVerified: true }`. Unknown email ⇒ the same generic `200` as a real pending one (no probing). Still behind the per-email 3 / 10 min limiter. |
+| `POST` | `/login` | public | `login` | Accepts `identifier`/`email` + `password` (+ optional `audience`). Unverified ⇒ 403 `requiresVerification` (+ `email`, `resendAvailableInSeconds`), not a generic failure. This includes a **pending sign-up that has no account yet** when the correct password is sent (a wrong password stays a plain 401, so nothing is revealed to a stranger). A driver code as `identifier` bypasses `Identity` entirely — see §4. |
 | `POST` | `/google` | public | `googleSignIn` | `validateGoogleSignIn`. |
 | `POST` | `/refresh-token` | public | `refreshAccessToken` | Rotates the pair. |
 | `POST` | `/forgot-password/request-otp` | public | `requestPasswordResetOtp` | |
@@ -57,6 +57,8 @@ All under `/api/auth` (`src/routes/authRoutes.js`). Every public endpoint runs a
 | `src/utils/tokens.js` | `issueTokensForUser`, `hashToken`, token-expiry config — shared by login, refresh, and `PROFILES.md`'s profile-switch endpoint. |
 | `src/utils/accountPayload.js` | `userPayload` (the client-facing account shape) + `hydrateIdentity` — shared by every response that hands back an account. |
 | `src/utils/ensureSuperAdminAccount.js` | Bootstraps the super-admin on startup. |
+| `src/models/PendingRegistration.js` | A sign-up awaiting its email code: email, name, bcrypt-hashed password, category/details seed, OTP state, `lastSentAt`, TTL `expiresAt`. See §8. |
+| `src/utils/pendingRegistration.js` | `upsertPendingRegistration`, `rotatePendingOtp`, `promotePendingRegistration` (pending → Identity + User + Rider, with rollback), `cooldownRemainingSeconds`, and the legacy cleanup (`purgeUnverifiedRider`, `purgeStaleUnverifiedRiders`). |
 | `src/models/Identity.js` | The login: email, password, verification/reset state. |
 | `src/models/{User,Driver,Manager,SuperAdmin}.js` | The four profile collections. |
 | `src/models/shared/accountFields.js` | The field set + indexes shared by all four profile collections, including the `multiplePerIdentity` option `User` alone uses — see [`PROFILES.md`](PROFILES.md). |
@@ -158,6 +160,32 @@ flowchart TD
   `authController.revokeAllSessions(identityId)` clears `refreshToken` on every profile sharing
   that `Identity`, `MANAGED` rider profiles included.
 
+- **Sign-up is atomic (pending registration).** `POST /register` stores a `PendingRegistration`
+  (not an `Identity`/`User`/`RiderProfile`); `POST /verify-email` promotes it. Consequences:
+  - **No half-created accounts.** Abandoning sign-up leaves only the pending row, which a Mongo TTL
+    index deletes at `expiresAt` (24 h after the last code was sent, `PENDING_REGISTRATION_TTL_MS`).
+    No identity-registry row, rider row or avatar data is written before verification, so there is
+    nothing else to clean, and the email is not squatted (nothing in `Identity` holds it).
+  - **Promotion carries the bcrypt hash across** (`createIdentityWithProfile({ passwordAlreadyHashed })`
+    sets `$locals.passwordAlreadyHashed`, which `passwordAuth.js` honours), never re-hashing it. If
+    creating the user or rider fails, everything created is deleted and the pending row stays, so the
+    person retries with the same code. `createIdentityWithProfile` now also deletes its own `Identity`
+    if the profile insert fails (this helps Google sign-up and the admin paths too).
+  - **Google sign-in** for an address with a pending row deletes the pending row.
+  - **Re-register** while pending: the newest submission wins (nobody has proved ownership yet)
+    *after* the resend cooldown; inside the cooldown it changes nothing, so a replay cannot swap the
+    password under a code already in flight. Accepted residual risk: someone who knows a victim's
+    address could re-register it after the cooldown with their own password; they still cannot verify
+    without the code emailed to the address owner, who would ignore a code they did not ask for.
+  - **Existing unverified accounts** (created before this change) keep working (login → 403
+    `requiresVerification`, resend, verify) and are removed outright (profile, rider, places, login)
+    when the same email registers again (`isStaleUnverifiedRider` + `purgeUnverifiedRider`:
+    unverified, no Google link, exactly one rider profile, no other role). For a bulk sweep run
+    `node scripts/purge-unverified-riders.js` (dry run by default, `--apply` to delete,
+    `--older-than-hours=N`, default 24). Running it is optional housekeeping, not required.
+  - **Config:** `AUTH_RESEND_COOLDOWN_MS` (default `60000`), `PENDING_REGISTRATION_TTL_MS`
+    (default 24 h). The OTP itself still expires after 10 min.
+
 ## 9. Known gotchas / regressions
 
 - **`/resend-verification-otp` has no validator** while every sibling endpoint does. It reads
@@ -183,6 +211,8 @@ flowchart TD
 | Unit | `tests/unit/account-login-filter.test.js` | `loginFilterForRole` — the account/profile precedence multiple rider profiles depend on. |
 | Unit | `tests/unit/recoverable-password.test.js` | AES-GCM round trip, the feature gate, a fresh IV per record, and refusal (not garbage, not a throw) on a wrong key, a tampered tag, an unknown version, or malformed input. |
 | Integration | `tests/integration/manager-driver-password.test.js` | Viewing a driver password: the cross-manager refusal, unauthenticated refusal, the audit entry (and that it never contains the password), 404 for a pre-feature driver, 503 with the feature off, ciphertext absent from ordinary reads, and that storage is encrypted while `password` stays bcrypt. |
+| Integration | `tests/integration/auth-pending-registration.test.js` | Atomic sign-up: pending-only register, TTL index, promotion (hash carried across, rider seeded, pending removed), wrong/expired/burned codes, rollback when user/rider creation fails, double verify, re-register inside/after the cooldown, unverified login → 403 (right password only), resend cooldown 429 / restart / already-verified / unknown email, legacy unverified purge-on-re-register and legacy login → resend → verify, verified account never purged, Google over a pending row. |
+| Integration | `tests/integration/purge-unverified-riders.test.js` | The bulk sweep: a dry run deletes nothing; applied, it removes login + profile + rider; it spares recent, verified, Google-linked and multi-role logins. |
 | Integration | `tests/integration/auth.test.js`, `identity-registry.test.js`, `account-registry.test.js` | register→verify→login, unverified 403 `requiresVerification`, refresh rotation, forgot/reset chain, profile + avatar (incl. oversize rejection), role-guard 401/403 matrix, duplicate-email register (`canSignIn`). |
 
 Canonical matrix: [`../TEST_PLAN_INTEGRATION.md`](../TEST_PLAN_INTEGRATION.md) and

@@ -23,6 +23,31 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-10-19: Atomic sign-up and a cooldown on resending the verification code
+- **Branch:** feature/resend-verification-atomic-signup
+- **Modules touched:** [AUTH](modules/AUTH.md)
+- **What changed:**
+  - `POST /register` now stores a `PendingRegistration` (TTL 24 h) and emails the code. The
+    Identity, User and RiderProfile are created by `POST /verify-email`, so a sign-up nobody
+    finishes leaves no account, rider row or avatar data, and does not hold the email.
+  - `POST /resend-verification-otp` works for pending sign-ups, has a 60 s cooldown
+    (`429 RESEND_COOLDOWN` with `retryAfterSeconds`), and answers `alreadyVerified` for a verified email.
+  - Login with the right password for a pending sign-up answers `403 requiresVerification`
+    (plus `resendAvailableInSeconds`) instead of 401. Responses carry `resendAvailableInSeconds`
+    so the app's timer matches the server.
+  - `createIdentityWithProfile` deletes its Identity if the profile insert fails.
+- **Why:** registration created a usable-looking unverified account before the email was proved.
+- **Contract impact:** register's 201 no longer carries `user`; verify-email errors gained `code`s;
+  login/resend responses gained `resendAvailableInSeconds`. user-app `AUTH.md` updated.
+- **Tests:** new `auth-pending-registration.test.js` (27) and `purge-unverified-riders.test.js` (4);
+  `auth.test.js`, `signup-category.test.js`, `password-reset.test.js` updated for the new flow.
+- **Docs updated:** `docs/modules/AUTH.md`, `docs/TESTING_GUIDE.md`, `scripts/seed-sandbox.js` wipe list
+- **Migration:** none required. Unverified accounts created before this keep working and are
+  replaced when the same email registers again; optionally run
+  `node scripts/purge-unverified-riders.js` (dry run first, `--apply` to delete).
+- **Follow-ups / known issues:** the 3 / 10 min per-email limiter on resend still counts cooldown
+  rejections; the app timer prevents them in practice.
+
 ## 2026-10-19: Deliver messages the moment they are written, in a fixed number of queries
 - **Branch:** feature/fast-delivery
 - **Modules touched:** communications ([`docs/modules/COMMUNICATIONS.md`](modules/COMMUNICATIONS.md) "Delivery speed"), notifications ([`docs/modules/NOTIFICATIONS.md`](modules/NOTIFICATIONS.md) §1, §2, §3), `src/services/communications.js`, `src/controllers/communicationController.js`, `src/utils/pushHelper.js`
@@ -110,6 +135,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Migration:** none. Render picks it up on deploy; the backend's URL does not need adding to
   `CLIENT_ORIGINS`.
 - **Follow-ups / known issues:** none.
+
 
 ## 2026-10-02 — App release / version control (new module)
 - **Branch:** claude/trackme-audit-continuation-mhff9p

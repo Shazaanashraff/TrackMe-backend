@@ -26,6 +26,19 @@ const { sendPasswordResetOtpEmail } = require('../utils/passwordReset');
 const { looksLikeDriverCode, normalizeDriverCode } = require('../utils/driverCode');
 const { validateSignupDetails } = require('../utils/enrollmentSchema');
 const { ensureLegacyRider } = require('../utils/riders');
+const PendingRegistration = require('../models/PendingRegistration');
+const {
+  OTP_EXPIRY_MS,
+  resendCooldownMs,
+  cooldownRemainingSeconds,
+  generateOtp,
+  otpState,
+  upsertPendingRegistration,
+  rotatePendingOtp,
+  isStaleUnverifiedRider,
+  purgeUnverifiedRider,
+  promotePendingRegistration
+} = require('../utils/pendingRegistration');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -59,7 +72,6 @@ const shouldEchoDevOtp = () =>
 // is shorter than email verification's — a defense-in-depth control on top of the
 // attempt lockout (see verifyPasswordResetOtp).
 const PASSWORD_RESET_OTP_EXPIRY_MS = 5 * 60 * 1000;
-const EMAIL_VERIFICATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
 
 const sendVerificationEmail = async (to, otp) => {
   if (!process.env.RESEND_API_KEY) return false;
@@ -175,7 +187,18 @@ exports.register = async (req, res, next) => {
     const riderSeed = { category: signup.category, details: signup.values };
 
     const derivedName = (name && name.trim()) || normalizedEmail.split('@')[0];
-    const existingIdentity = await findIdentityByEmail(normalizedEmail, { select: '+password' });
+    let existingIdentity = await findIdentityByEmail(normalizedEmail, { select: '+password' });
+
+    // A rider login left half-finished by the pre-atomic sign-up (never verified, never
+    // used) is exactly as unproven as a pending registration, so a new sign-up replaces
+    // it rather than being told the email is taken. See utils/pendingRegistration.js.
+    if (existingIdentity && !existingIdentity.isEmailVerified && !existingIdentity.googleId) {
+      const held = await findProfilesForIdentity(existingIdentity._id);
+      if (isStaleUnverifiedRider(existingIdentity, held.map((p) => p.role))) {
+        await purgeUnverifiedRider(existingIdentity);
+        existingIdentity = null;
+      }
+    }
 
     if (existingIdentity) {
       const passwordMatches = await existingIdentity.comparePassword(password);
@@ -234,26 +257,32 @@ exports.register = async (req, res, next) => {
       });
     }
 
-    const otp = String(crypto.randomInt(100000, 1000000));
-    const otpHash = hashToken(otp);
+    // Atomic sign-up: only a PendingRegistration is written here. The Identity, User and
+    // RiderProfile are created by verifyEmail once the code is entered, so abandoning
+    // this step leaves nothing behind but a row that expires on its own.
+    const existingPending = await PendingRegistration.findOne({ email: normalizedEmail });
+    const waitSeconds = cooldownRemainingSeconds(existingPending?.lastSentAt);
 
-    const { identity, doc: user } = await createIdentityWithProfile({
+    // Registering again inside the resend cooldown is a no-op: the code already sent
+    // stays valid and nothing is overwritten, so double-taps and replays can neither
+    // spam the inbox nor swap the password under a code that is already in flight.
+    if (existingPending && waitSeconds > 0) {
+      return res.status(201).json({
+        success: true,
+        message: 'A verification code was already sent. Check your email, or request another shortly.',
+        requiresVerification: true,
+        email: normalizedEmail,
+        resendAvailableInSeconds: waitSeconds
+      });
+    }
+
+    const { otp } = await upsertPendingRegistration({
       email: normalizedEmail,
+      name: derivedName,
       password,
-      isEmailVerified: false,
-      role: 'user',
-      fields: { name: derivedName }
+      category: riderSeed.category,
+      details: riderSeed.details
     });
-    // Seeded here rather than lazily on the first GET /api/riders, so the category
-    // answered at signup is on the rider before anything can read it.
-    await ensureLegacyRider(user, riderSeed);
-
-    identity.emailVerification = {
-      otpHash,
-      expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_OTP_EXPIRY_MS),
-      attempts: 0
-    };
-    await identity.save();
 
     let emailSent = false;
     try {
@@ -265,11 +294,11 @@ exports.register = async (req, res, next) => {
     const response = {
       success: true,
       message: emailSent
-        ? 'Registration successful. Please verify your email with OTP.'
-        : 'Registration successful. Email service unavailable, use development OTP.',
+        ? 'Almost there. Enter the code we emailed you to finish creating your account.'
+        : 'Email service unavailable, use development OTP.',
       requiresVerification: true,
       email: normalizedEmail,
-      user: userPayload(user, 'user', identity)
+      resendAvailableInSeconds: Math.ceil(resendCooldownMs() / 1000)
     };
 
     if (!emailSent && shouldEchoDevOtp()) {
@@ -282,7 +311,75 @@ exports.register = async (req, res, next) => {
   }
 };
 
-// @desc    Verify user email with OTP
+const MAX_VERIFY_ATTEMPTS = 5;
+
+// The OTP rules, shared by the two things that can be waiting on a code: a
+// PendingRegistration (every new sign-up) and a legacy unverified Identity (a
+// sign-up that predates atomic registration). Both carry `emailVerification`.
+// Returns null when the code is right, else the response to send. Saves `holder`
+// when it changes the attempt counter or burns the code.
+const checkVerificationOtp = async (holder, otp) => {
+  const state = holder.emailVerification;
+
+  if (!state?.otpHash || !state?.expiresAt) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        code: 'OTP_UNAVAILABLE',
+        message: 'Verification code is not available. Please request a new one.'
+      }
+    };
+  }
+
+  if (state.expiresAt.getTime() < Date.now()) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        code: 'OTP_EXPIRED',
+        message: 'Code expired. Please request a new verification code.'
+      }
+    };
+  }
+
+  const tooMany = {
+    status: 429,
+    body: {
+      success: false,
+      message: 'Too many failed attempts. Please request a new verification code.'
+    }
+  };
+
+  if ((state.attempts || 0) >= MAX_VERIFY_ATTEMPTS) {
+    holder.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
+    await holder.save();
+    return tooMany;
+  }
+
+  if (!safeCompare(hashToken(otp), state.otpHash)) {
+    const attempts = (state.attempts || 0) + 1;
+    if (attempts >= MAX_VERIFY_ATTEMPTS) {
+      holder.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
+      await holder.save();
+      return tooMany;
+    }
+    holder.emailVerification.attempts = attempts;
+    await holder.save();
+    return {
+      status: 400,
+      body: {
+        success: false,
+        message: `Invalid OTP code. ${MAX_VERIFY_ATTEMPTS - attempts} attempt(s) remaining.`
+      }
+    };
+  }
+
+  return null;
+};
+
+// @desc    Verify user email with OTP. For a new sign-up this is the moment the account
+//          is actually created (see register).
 // @route   POST /api/auth/verify-email
 exports.verifyEmail = async (req, res, next) => {
   try {
@@ -292,70 +389,65 @@ exports.verifyEmail = async (req, res, next) => {
     const identity = await findIdentityByEmail(normalizedEmail, {
       select: '+emailVerification.otpHash +emailVerification.expiresAt +emailVerification.attempts'
     });
-    if (!identity) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
 
-    if (identity.isEmailVerified) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email already verified'
-      });
-    }
+    let account;
+    let verifiedIdentity;
 
-    if (!identity.emailVerification?.otpHash || !identity.emailVerification?.expiresAt) {
-      return res.status(400).json({
-        success: false,
-        message: 'Verification OTP is not available. Please register again.'
-      });
-    }
-
-    if (identity.emailVerification.expiresAt.getTime() < Date.now()) {
-      return res.status(400).json({
-        success: false,
-        message: 'OTP expired. Please request a new verification code.'
-      });
-    }
-
-    const MAX_VERIFY_ATTEMPTS = 5;
-    if ((identity.emailVerification.attempts || 0) >= MAX_VERIFY_ATTEMPTS) {
-      identity.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
-      await identity.save();
-      return res.status(429).json({
-        success: false,
-        message: 'Too many failed attempts. Please request a new verification code.'
-      });
-    }
-
-    if (!safeCompare(hashToken(otp), identity.emailVerification.otpHash)) {
-      const attempts = (identity.emailVerification.attempts || 0) + 1;
-      if (attempts >= MAX_VERIFY_ATTEMPTS) {
-        identity.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
-        await identity.save();
-        return res.status(429).json({
+    if (identity) {
+      // A login that already exists: either already verified, or a legacy unverified
+      // rider from before sign-up became atomic.
+      if (identity.isEmailVerified) {
+        return res.status(400).json({
           success: false,
-          message: 'Too many failed attempts. Please request a new verification code.'
+          code: 'ALREADY_VERIFIED',
+          message: 'Email already verified'
         });
       }
-      identity.emailVerification.attempts = attempts;
-      await identity.save();
-      return res.status(400).json({
-        success: false,
-        message: `Invalid OTP code. ${MAX_VERIFY_ATTEMPTS - attempts} attempt(s) remaining.`
-      });
-    }
 
-    // Verification is a property of the person, so it covers every role they hold.
-    identity.isEmailVerified = true;
-    identity.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
-    await identity.save();
+      const failure = await checkVerificationOtp(identity, otp);
+      if (failure) return res.status(failure.status).json(failure.body);
+
+      // Verification is a property of the person, so it covers every role they hold.
+      identity.isEmailVerified = true;
+      identity.emailVerification = { otpHash: null, expiresAt: null, attempts: 0 };
+      await identity.save();
+      verifiedIdentity = identity;
+    } else {
+      const pending = await PendingRegistration.findOne({ email: normalizedEmail }).select(
+        '+password +emailVerification.otpHash +emailVerification.expiresAt +emailVerification.attempts'
+      );
+      if (!pending) {
+        return res.status(404).json({
+          success: false,
+          code: 'REGISTRATION_NOT_FOUND',
+          message: 'We could not find a sign-up for this email. It may have expired, so please register again.'
+        });
+      }
+
+      const failure = await checkVerificationOtp(pending, otp);
+      if (failure) return res.status(failure.status).json(failure.body);
+
+      try {
+        account = await promotePendingRegistration(pending);
+      } catch (error) {
+        // The address became a real login between sign-up and now (a double-submit of
+        // this very request, Google sign-in, or an admin creating the account).
+        if (error?.code === 11000) {
+          await PendingRegistration.deleteOne({ _id: pending._id });
+          return res.status(409).json({
+            success: false,
+            code: 'EMAIL_IN_USE',
+            message: 'Email already registered'
+          });
+        }
+        throw error;
+      }
+      verifiedIdentity = account.identity;
+    }
 
     // Only riders ever reach this endpoint (every other role is admin-provisioned and
     // pre-verified), but resolve by audience anyway rather than assuming.
-    const profile = await resolveProfileForAudience(identity._id, readAudience(req) || 'user');
+    const profile = await resolveProfileForAudience(verifiedIdentity._id, readAudience(req) || 'user');
     if (!profile) {
       return res.status(403).json({
         success: false,
@@ -370,7 +462,7 @@ exports.verifyEmail = async (req, res, next) => {
       success: true,
       message: 'Email verified successfully',
       ...tokens,
-      user: userPayload(profile.doc, profile.role, identity)
+      user: userPayload(profile.doc, profile.role, verifiedIdentity)
     });
   } catch (error) {
     next(error);
@@ -441,9 +533,26 @@ exports.login = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'audience is required' });
     }
 
-    const identity = await findIdentityByEmail(normalizedIdentifier, { select: '+password' });
+    const identity = await findIdentityByEmail(normalizedIdentifier, { select: '+password +emailVerification.expiresAt' });
 
     if (!identity) {
+      // A sign-up still waiting on its code has no account yet, but the person who made
+      // it should be told to finish verifying, not that their password is wrong. Only
+      // the correct password gets this answer, so it confirms nothing to a stranger.
+      // Rider app only: every other audience is admin-provisioned.
+      if (!audience || selectRoleForAudience(['user'], audience) === 'user') {
+        const pending = await PendingRegistration.findOne({ email: normalizedIdentifier }).select('+password');
+        if (pending && (await pending.comparePassword(password))) {
+          return res.status(403).json({
+            success: false,
+            message: 'Please verify your email before logging in',
+            requiresVerification: true,
+            email: pending.email,
+            resendAvailableInSeconds: cooldownRemainingSeconds(pending.lastSentAt)
+          });
+        }
+      }
+
       return res.status(401).json({
         success: false,
         message: badCredentials
@@ -493,7 +602,12 @@ exports.login = async (req, res, next) => {
         success: false,
         message: 'Please verify your email before logging in',
         requiresVerification: true,
-        email: user.email
+        email: user.email,
+        resendAvailableInSeconds: cooldownRemainingSeconds(
+          identity.emailVerification?.expiresAt
+            ? new Date(identity.emailVerification.expiresAt.getTime() - OTP_EXPIRY_MS)
+            : null
+        )
       });
     }
 
@@ -565,6 +679,9 @@ exports.googleSignIn = async (req, res, next) => {
       });
       identity = created.identity;
       profile = { doc: created.doc, role: created.role };
+      // Google just proved this address, so a half-finished email sign-up for it has
+      // nothing left to verify — and must not later promote into a duplicate login.
+      await PendingRegistration.deleteOne({ email });
     } else {
       // Never let Google sign-in reach a super-admin login.
       if (await hasSuperAdminProfile(identity._id)) {
@@ -1151,34 +1268,74 @@ exports.updateAvatar = async (req, res, next) => {
   }
 };
 
-// @desc    Resend email verification OTP
+// @desc    Resend the email verification code. Works for a pending sign-up (the normal
+//          case) and for a legacy unverified account. A cooldown (AUTH_RESEND_COOLDOWN_MS,
+//          default 60 s) sits on top of the per-email rate limiter in authRoutes.js.
 // @route   POST /api/auth/resend-verification-otp
 exports.resendVerificationOtp = async (req, res, next) => {
   try {
     const normalizedEmail = String(req.body.email || '').trim().toLowerCase();
+    const cooldownSeconds = Math.ceil(resendCooldownMs() / 1000);
+    // Same reply whether or not an unverified sign-up exists for this address, so the
+    // endpoint cannot be used to probe for pending registrations.
+    const generic = {
+      success: true,
+      message: 'If this email is waiting to be verified, a new code has been sent.',
+      resendAvailableInSeconds: cooldownSeconds
+    };
+
+    if (!normalizedEmail) return res.status(200).json(generic);
 
     const identity = await findIdentityByEmail(normalizedEmail, {
       select: '+emailVerification.otpHash +emailVerification.expiresAt'
     });
 
-    if (!identity || identity.isEmailVerified) {
-      return res.status(200).json({ success: true, message: 'If unverified, a new code has been sent.' });
+    // The one honest answer: this address is done. The client sends the person to sign in.
+    if (identity?.isEmailVerified) {
+      return res.status(200).json({
+        success: true,
+        alreadyVerified: true,
+        message: 'This email is already verified. You can sign in.'
+      });
     }
 
-    const otp = String(crypto.randomInt(100000, 1000000));
-    identity.emailVerification = {
-      otpHash: hashToken(otp),
-      expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_OTP_EXPIRY_MS),
-      attempts: 0
-    };
-    await identity.save();
+    const pending = identity
+      ? null
+      : await PendingRegistration.findOne({ email: normalizedEmail });
+    const holder = identity || pending;
+    if (!holder) return res.status(200).json(generic);
+
+    const lastSentAt = pending
+      ? pending.lastSentAt
+      : identity.emailVerification?.expiresAt
+        ? new Date(identity.emailVerification.expiresAt.getTime() - OTP_EXPIRY_MS)
+        : null;
+    const waitSeconds = cooldownRemainingSeconds(lastSentAt);
+    if (waitSeconds > 0) {
+      res.set('Retry-After', String(waitSeconds));
+      return res.status(429).json({
+        success: false,
+        code: 'RESEND_COOLDOWN',
+        message: `Please wait ${waitSeconds}s before requesting another code.`,
+        retryAfterSeconds: waitSeconds
+      });
+    }
+
+    let otp;
+    if (pending) {
+      otp = await rotatePendingOtp(pending);
+    } else {
+      otp = generateOtp();
+      identity.emailVerification = otpState(otp);
+      await identity.save();
+    }
 
     let emailSent = false;
     try {
       emailSent = await sendVerificationEmail(normalizedEmail, otp);
     } catch (_) {}
 
-    const response = { success: true, message: 'If unverified, a new code has been sent.' };
+    const response = { ...generic };
     if (!emailSent && shouldEchoDevOtp()) {
       response.developmentOtp = otp;
     }

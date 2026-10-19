@@ -1,6 +1,7 @@
 const request = require('supertest');
 const app = require('../../src/server');
 const Identity = require('../../src/models/Identity');
+const PendingRegistration = require('../../src/models/PendingRegistration');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const {
   createRider, createManager, createSuperAdmin, uniqueEmail, login, DEFAULT_PASSWORD
@@ -174,8 +175,8 @@ describe('Password reset OTP', () => {
     });
     expect(registerRes.status).toBe(201);
 
-    // Same dormant-on-profile / real-on-Identity split as passwordReset above.
-    const withVerification = await Identity.findOne({ email: registerRes.body.email })
+    // A new sign-up's code lives on the PendingRegistration until it is verified.
+    const withVerification = await PendingRegistration.findOne({ email: registerRes.body.email })
       .select('+emailVerification.expiresAt');
     const verificationExpiryMs = withVerification.emailVerification.expiresAt.getTime() - Date.now();
     // 10-minute window, allowing slack for test execution time.

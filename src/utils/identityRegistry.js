@@ -179,6 +179,7 @@ const createIdentityWithProfile = async ({
   googleId,
   isEmailVerified = false,
   isProvisional = false,
+  passwordAlreadyHashed = false,
   role,
   fields = {}
 }) => {
@@ -186,22 +187,33 @@ const createIdentityWithProfile = async ({
   const model = modelForRole(role);
   if (!model) throw new Error(`Unknown role: ${role}`);
 
-  const identity = await Identity.create({
+  const identity = new Identity({
     email: normalizedEmail,
     password,
     googleId,
     isEmailVerified,
     isProvisional
   });
+  // `password` is already a bcrypt hash (carried over from a PendingRegistration).
+  if (passwordAlreadyHashed) identity.$locals.passwordAlreadyHashed = true;
+  await identity.save();
 
-  const doc = await model.create({
-    ...fields,
-    identityId: identity._id,
-    email: normalizedEmail,
-    // See attachProfile: the first rider profile on a new identity is always the
-    // account holder, and saying so beats relying on the schema default.
-    ...(role === 'user' ? { profileKind: 'PRIMARY' } : {})
-  });
+  let doc;
+  try {
+    doc = await model.create({
+      ...fields,
+      identityId: identity._id,
+      email: normalizedEmail,
+      // See attachProfile: the first rider profile on a new identity is always the
+      // account holder, and saying so beats relying on the schema default.
+      ...(role === 'user' ? { profileKind: 'PRIMARY' } : {})
+    });
+  } catch (error) {
+    // Two collections, no transaction: if the profile cannot be written, don't
+    // leave a login with no profile behind (it would squat the email for ever).
+    await Identity.deleteOne({ _id: identity._id });
+    throw error;
+  }
 
   return { identity, doc, role, model, created: true };
 };

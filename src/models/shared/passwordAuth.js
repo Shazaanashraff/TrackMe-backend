@@ -16,6 +16,10 @@ const applyPasswordAuth = (schema) => {
     // on a brand-new document even when `password` was passed as `undefined`,
     // so this must also guard against a falsy value or bcrypt throws.
     if (!this.isModified('password') || !this.password) return next();
+    // Set by a caller that is carrying an existing bcrypt hash across from another
+    // collection (a verified PendingRegistration becoming an Identity). Hashing it
+    // again would lock the person out of the password they just chose.
+    if (this.$locals?.passwordAlreadyHashed) return next();
     this.password = await bcrypt.hash(this.password, 12);
     next();
   });

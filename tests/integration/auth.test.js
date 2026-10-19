@@ -13,6 +13,8 @@ jest.mock('resend', () => ({
 
 const app = require('../../src/server');
 const User = require('../../src/models/User');
+const Identity = require('../../src/models/Identity');
+const PendingRegistration = require('../../src/models/PendingRegistration');
 const { connectTestDb, closeTestDb } = require('./db');
 const { createRider, createManager } = require('./factories');
 
@@ -107,7 +109,7 @@ describe('Auth Integration - POST /api/auth/register + POST /api/auth/verify-ema
   const email = `register-${Date.now()}@test.com`;
   let developmentOtp;
 
-  test('register creates an unverified user and requires verification', async () => {
+  test('register creates only a pending registration and requires verification', async () => {
     const res = await request(app)
       .post('/api/auth/register')
       .send({ name: 'New User', email, password: 'P@ssw0rd!' })
@@ -117,7 +119,11 @@ describe('Auth Integration - POST /api/auth/register + POST /api/auth/verify-ema
     expect(res.body.success).toBe(true);
     expect(res.body.requiresVerification).toBe(true);
     expect(res.body.email).toBe(email);
-    expect(res.body.user.isEmailVerified).toBe(false);
+    // Atomic sign-up: no account of any kind exists until the code is entered.
+    expect(res.body.user).toBeUndefined();
+    expect(await User.findOne({ email })).toBeNull();
+    expect(await Identity.findOne({ email })).toBeNull();
+    expect(await PendingRegistration.findOne({ email })).not.toBeNull();
     // No RESEND_API_KEY in the test env, so the OTP is echoed back for dev/testing.
     expect(typeof res.body.developmentOtp).toBe('string');
     developmentOtp = res.body.developmentOtp;
@@ -144,6 +150,9 @@ describe('Auth Integration - POST /api/auth/register + POST /api/auth/verify-ema
     expect(res.body.success).toBe(true);
     expect(typeof res.body.accessToken).toBe('string');
     expect(res.body.user.isEmailVerified).toBe(true);
+    // ...and verification is the moment the account is created.
+    expect(await User.findOne({ email })).not.toBeNull();
+    expect(await PendingRegistration.findOne({ email })).toBeNull();
   });
 });
 

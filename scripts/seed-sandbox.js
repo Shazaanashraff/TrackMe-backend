@@ -18,6 +18,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '..', '.env.sandbox') }
 
 const mongoose = require('mongoose');
 const Identity = require('../src/models/Identity');
+const PendingRegistration = require('../src/models/PendingRegistration');
 const SuperAdmin = require('../src/models/SuperAdmin');
 const Manager = require('../src/models/Manager');
 const Driver = require('../src/models/Driver');
@@ -63,6 +64,7 @@ async function assertSandboxDatabase() {
 async function wipeCollections() {
   await Promise.all([
     Identity.deleteMany({}),
+    PendingRegistration.deleteMany({}),
     SuperAdmin.deleteMany({}),
     Manager.deleteMany({}),
     Driver.deleteMany({}),

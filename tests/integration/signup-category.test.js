@@ -41,6 +41,19 @@ const register = (body) => request(app).post('/api/auth/register').send({
   ...body
 });
 
+// Sign-up is atomic: the account (and so the rider the category seeds) exists only
+// once the emailed code is entered, so these tests finish the verification too.
+const verify = async (email, developmentOtp) => {
+  const res = await request(app).post('/api/auth/verify-email').send({ email, otp: developmentOtp });
+  expect(res.status).toBe(200);
+};
+
+const registerAndVerify = async (body) => {
+  const res = await register(body);
+  expect(res.status).toBe(201);
+  await verify(body.email, res.body.developmentOtp);
+};
+
 const riderOf = async (email) => {
   const account = await User.findOne({ email });
   return RiderProfile.findOne({ accountId: account._id });
@@ -49,9 +62,8 @@ const riderOf = async (email) => {
 describe('choosing a category while creating the account', () => {
   test('school stores the category and the grade on the rider it seeds', async () => {
     const email = uniqueEmail('school');
-    const res = await register({ email, category: 'SCHOOL', details: { grade: '7' } });
+    await registerAndVerify({ email, category: 'SCHOOL', details: { grade: '7' } });
 
-    expect(res.status).toBe(201);
     const rider = await riderOf(email);
     expect(rider.category).toBe('SCHOOL');
     expect(rider.details.get('grade')).toBe('7');
@@ -62,8 +74,8 @@ describe('choosing a category while creating the account', () => {
     const uniEmail = uniqueEmail('uni');
     const officeEmail = uniqueEmail('office');
 
-    expect((await register({ email: uniEmail, category: 'UNIVERSITY' })).status).toBe(201);
-    expect((await register({ email: officeEmail, category: 'OFFICE' })).status).toBe(201);
+    await registerAndVerify({ email: uniEmail, category: 'UNIVERSITY' });
+    await registerAndVerify({ email: officeEmail, category: 'OFFICE' });
 
     expect((await riderOf(uniEmail)).category).toBe('UNIVERSITY');
     expect((await riderOf(officeEmail)).category).toBe('OFFICE');
@@ -94,7 +106,7 @@ describe('choosing a category while creating the account', () => {
   // register; the category is collected on first launch instead.
   test('an older client that sends no category still registers', async () => {
     const email = uniqueEmail('legacy');
-    expect((await register({ email })).status).toBe(201);
+    await registerAndVerify({ email });
     expect((await riderOf(email)).category).toBeNull();
   });
 });
