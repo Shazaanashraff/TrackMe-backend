@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { Resend } = require('resend');
+const { BRAND, fromAddress } = require('./mailBrand');
 
 // Invite / password-reset links are long-lived compared to the 10-minute OTPs
 // used elsewhere: the super admin sends them out-of-band (email) and a manager
@@ -38,19 +39,18 @@ const sendAccountSetupEmail = async (to, { link, name, purpose } = {}) => {
   if (!process.env.RESEND_API_KEY) return false;
 
   const resend = new Resend(process.env.RESEND_API_KEY);
-  const from = process.env.RESEND_FROM || 'onboarding@resend.dev';
   const isReset = purpose === 'RESET';
   const subject = isReset
-    ? 'Reset your TrackMe manager password'
-    : 'Activate your TrackMe manager account';
+    ? `Reset your ${BRAND} manager password`
+    : `Activate your ${BRAND} manager account`;
   const intro = isReset
-    ? 'A password reset was requested for your TrackMe manager account.'
-    : `You've been added as a manager on TrackMe${name ? `, ${name}` : ''}.`;
+    ? `A password reset was requested for your ${BRAND} manager account.`
+    : `You've been added as a manager on ${BRAND}${name ? `, ${name}` : ''}.`;
   const action = isReset ? 'reset your password' : 'set your password';
 
   try {
     const { error } = await resend.emails.send({
-      from,
+      from: fromAddress(),
       to,
       subject,
       html: `

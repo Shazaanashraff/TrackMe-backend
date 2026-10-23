@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const { Resend } = require('resend');
 const { OAuth2Client } = require('google-auth-library');
 const Manager = require('../models/Manager');
 const { findAccountById, findAccountByDriverCode, modelForRole, ACCOUNTS } = require('../utils/accountRegistry');
@@ -23,6 +22,7 @@ const {
   VALID_AUDIENCES
 } = require('../utils/identityRegistry');
 const { sendPasswordResetOtpEmail } = require('../utils/passwordReset');
+const { sendVerificationEmail } = require('../utils/verificationEmail');
 const { looksLikeDriverCode, normalizeDriverCode } = require('../utils/driverCode');
 const { validateSignupDetails } = require('../utils/enrollmentSchema');
 const { ensureLegacyRider } = require('../utils/riders');
@@ -60,64 +60,6 @@ const shouldEchoDevOtp = () =>
 // attempt lockout (see verifyPasswordResetOtp).
 const PASSWORD_RESET_OTP_EXPIRY_MS = 5 * 60 * 1000;
 const EMAIL_VERIFICATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
-
-const sendVerificationEmail = async (to, otp) => {
-  if (!process.env.RESEND_API_KEY) return false;
-
-  const resend = new Resend(process.env.RESEND_API_KEY);
-  const from = process.env.RESEND_FROM || 'onboarding@resend.dev';
-
-  const { data, error } = await resend.emails.send({
-    from,
-    to,
-    subject: 'Verify your TrackMe account',
-    html: `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <style>
-          body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.6; color: #333; }
-          .container { max-width: 500px; margin: 0 auto; padding: 20px; }
-          .header { margin-bottom: 30px; }
-          .code-box { background: #f5f5f5; padding: 15px; border-left: 3px solid #333; margin: 20px 0; }
-          .code { font-size: 24px; font-weight: bold; letter-spacing: 2px; font-family: monospace; }
-          .footer { color: #666; font-size: 12px; margin-top: 30px; border-top: 1px solid #eee; padding-top: 20px; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <p>Welcome to TrackMe! Please verify your email address to finish setting up your account.</p>
-          </div>
-
-          <p>Use this code to verify your email (valid for 10 minutes):</p>
-
-          <div class="code-box">
-            <div class="code">${otp}</div>
-          </div>
-
-          <p><strong>Or copy and paste this code in the verification screen.</strong></p>
-
-          <div class="footer">
-            <p>Did not create a TrackMe account? You can safely ignore this email.</p>
-            <p>TrackMe © 2026</p>
-          </div>
-        </div>
-      </body>
-      </html>
-    `
-  });
-
-  if (error) {
-    console.error('[Resend] sendVerificationEmail error:', JSON.stringify(error));
-    return false;
-  }
-
-  console.log('[Resend] sendVerificationEmail sent, id:', data?.id);
-  return true;
-};
 
 // Email verification is only enforced for riders. Every other role is created by an
 // admin (a manager provisioning a driver, a super-admin adding a manager), which
@@ -219,7 +161,7 @@ exports.register = async (req, res, next) => {
         const tokens = await issueTokensForUser(newRider, 'user');
         return res.status(200).json({
           success: true,
-          message: 'Passenger access added to your existing TrackMe account',
+          message: 'Passenger access added to your existing Pingo account',
           attachedToExistingIdentity: true,
           ...tokens,
           user: userPayload(newRider, 'user', existingIdentity)
@@ -257,7 +199,9 @@ exports.register = async (req, res, next) => {
 
     let emailSent = false;
     try {
-      emailSent = await sendVerificationEmail(normalizedEmail, otp);
+      emailSent = await sendVerificationEmail(normalizedEmail, otp, {
+        expiresInMinutes: EMAIL_VERIFICATION_OTP_EXPIRY_MS / 60000
+      });
     } catch (mailError) {
       emailSent = false;
     }
@@ -755,7 +699,9 @@ exports.requestPasswordResetOtp = async (req, res, next) => {
 
     let emailSent = false;
     try {
-      emailSent = await sendPasswordResetOtpEmail(normalizedEmail, otp);
+      emailSent = await sendPasswordResetOtpEmail(normalizedEmail, otp, {
+        expiresInMinutes: PASSWORD_RESET_OTP_EXPIRY_MS / 60000
+      });
     } catch (mailError) {
       emailSent = false;
     }
@@ -1175,7 +1121,9 @@ exports.resendVerificationOtp = async (req, res, next) => {
 
     let emailSent = false;
     try {
-      emailSent = await sendVerificationEmail(normalizedEmail, otp);
+      emailSent = await sendVerificationEmail(normalizedEmail, otp, {
+        expiresInMinutes: EMAIL_VERIFICATION_OTP_EXPIRY_MS / 60000
+      });
     } catch (_) {}
 
     const response = { success: true, message: 'If unverified, a new code has been sent.' };

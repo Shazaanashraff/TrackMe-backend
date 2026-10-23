@@ -57,6 +57,9 @@ All under `/api/auth` (`src/routes/authRoutes.js`). Every public endpoint runs a
 | `src/utils/tokens.js` | `issueTokensForUser`, `hashToken`, token-expiry config — shared by login, refresh, and `PROFILES.md`'s profile-switch endpoint. |
 | `src/utils/accountPayload.js` | `userPayload` (the client-facing account shape) + `hydrateIdentity` — shared by every response that hands back an account. |
 | `src/utils/ensureSuperAdminAccount.js` | Bootstraps the super-admin on startup. |
+| `src/utils/mailBrand.js` | The product name used in outgoing mail and `fromAddress()` — `Pingo <RESEND_FROM>`. Every sender goes through it. |
+| `src/utils/verificationEmail.js` | Sign-up email-verification OTP mail. |
+| `src/utils/passwordReset.js` | Password-reset OTP mail and the admin "mail a reset code" path. |
 | `src/models/Identity.js` | The login: email, password, verification/reset state. |
 | `src/models/{User,Driver,Manager,SuperAdmin}.js` | The four profile collections. |
 | `src/models/shared/accountFields.js` | The field set + indexes shared by all four profile collections, including the `multiplePerIdentity` option `User` alone uses — see [`PROFILES.md`](PROFILES.md). |
@@ -119,7 +122,7 @@ flowchart TD
 
 | Effect | Trigger | Detail |
 |---|---|---|
-| Email | register / resend / forgot-password | OTP delivery. |
+| Email | register / resend / forgot-password | OTP delivery via Resend, sent as `Pingo <RESEND_FROM>`. `RESEND_FROM` must be an address on a domain verified in Resend; the shared `onboarding@resend.dev` fallback only delivers to the Resend account owner. The mail states the expiry the server enforces (password reset 5 min, email verification 10 min). |
 | Account bootstrap | server start | `ensureSuperAdminAccount` creates the super-admin if absent. |
 
 ## 8. Not visible in the API surface
@@ -178,6 +181,7 @@ flowchart TD
 
 | Layer | File | What it locks |
 |---|---|---|
+| Unit | `tests/unit/mail-branding.test.js` | `fromAddress` (display name, `RESEND_FROM` wrapping, blank = unset); verification, password-reset and manager-setup mail say Pingo, never TrackMe; the expiry quoted is the one passed in. |
 | Unit | `tests/unit/rate-limiters.test.js` | `apiLimiter` per account (two accounts on one address apart, one account across addresses together), per `CF-Connecting-IP` without a token, forged/refresh tokens on the address, `req.ip` fallback; `authLimiter` per address only. |
 | Integration | `tests/integration/auth-ip-rate-limit.test.js` | `authLimiter` throttles `/api/auth/*` after its max and resets after the window. |
 | Unit | `tests/unit/account-login-filter.test.js` | `loginFilterForRole` — the account/profile precedence multiple rider profiles depend on. |

@@ -158,7 +158,7 @@ exports.createManager = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Manager role added to the existing TrackMe account for this email',
+      message: 'Manager role added to the existing Pingo account for this email',
       attachedToExistingIdentity: true,
       existingRoles: profiles.map((p) => p.role),
       // Nothing to hand over: they sign in with their own password. If the account is
@@ -311,7 +311,7 @@ exports.updateManager = async (req, res, next) => {
           success: false,
           code: 'IDENTITY_SHARED_EMAIL_IMMUTABLE',
           message:
-            'This email is shared with other TrackMe roles for the same person. They must change it themselves.'
+            'This email is shared with other Pingo roles for the same person. They must change it themselves.'
         });
       }
 

@@ -23,6 +23,22 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-10-23: Outgoing mail says Pingo, from a Pingo sender, with the right expiry
+- **Branch:** fix/pingo-email-branding
+- **Modules touched:** auth ([`docs/modules/AUTH.md`](modules/AUTH.md) §3, §7, §10), `src/utils/mailBrand.js` (new), `src/utils/verificationEmail.js` (new, moved out of `authController`), `src/utils/passwordReset.js`, `src/utils/accountSetup.js`, `src/utils/notificationHelper.js`, `src/controllers/authController.js`, `src/controllers/superAdminController.js`
+- **What changed:**
+  - Verification, password-reset and manager invite/reset mail now say Pingo (subject, body, footer) instead of TrackMe, and are sent from `Pingo <RESEND_FROM>` (fallback `Pingo <onboarding@resend.dev>`), so the inbox shows a Pingo sender name.
+  - The self-service password-reset mail said "valid for 10 minutes" while the server only honours 5; the mail now quotes the expiry the caller passes.
+  - The iOS "new version" push and the "existing account" API messages say Pingo.
+- **Why:** found on a physical-device audit (2026-10-23): the reset email arrived as "Reset Your Password - TrackMe" from `onboarding@resend.dev`.
+- **Contract impact:** none (message text only; no field changes).
+- **Tests:** `tests/unit/mail-branding.test.js` (10 cases). Whole unit suite green (235).
+- **Docs updated:** `docs/modules/AUTH.md`, `docs/TESTING_GUIDE.md` row.
+- **Migration:** none.
+- **Follow-ups / known issues:** the sender *address* is still `onboarding@resend.dev` until `RESEND_FROM` is set on the host to an address on a domain verified in Resend (DNS records for SPF/DKIM). Resend's shared sender only reaches the account owner, so until then real riders may not receive mail at all. The user-app reset-code screen does not state the 5-minute expiry.
+
+---
+
 ## 2026-10-19: Deliver messages the moment they are written, in a fixed number of queries
 - **Branch:** feature/fast-delivery
 - **Modules touched:** communications ([`docs/modules/COMMUNICATIONS.md`](modules/COMMUNICATIONS.md) "Delivery speed"), notifications ([`docs/modules/NOTIFICATIONS.md`](modules/NOTIFICATIONS.md) §1, §2, §3), `src/services/communications.js`, `src/controllers/communicationController.js`, `src/utils/pushHelper.js`

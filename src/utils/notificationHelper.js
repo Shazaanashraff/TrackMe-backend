@@ -139,7 +139,7 @@ exports.notifyAppUpdateAvailable = async ({ app, version, downloadUrl }) => {
   }
 
   const title = 'New version available';
-  const message = `A new TrackMe ${app} app build (v${version}) is available. Visit the website to download it.`;
+  const message = `A new Pingo ${app} app build (v${version}) is available. Visit the website to download it.`;
   const data = { version, downloadUrl, priority: 'LOW' };
 
   const userIds = accounts.map((account) => account._id);

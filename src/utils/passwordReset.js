@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { Resend } = require('resend');
+const { BRAND, fromAddress } = require('./mailBrand');
 
 // Password-reset OTP delivery, shared by the self-service flow
 // (POST /api/auth/forgot-password/request-otp) and the two admin "reset this
@@ -14,16 +15,15 @@ const { Resend } = require('resend');
 
 const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
-const sendPasswordResetOtpEmail = async (to, otp) => {
+const sendPasswordResetOtpEmail = async (to, otp, { expiresInMinutes = 10 } = {}) => {
   if (!process.env.RESEND_API_KEY) return false;
 
   const resend = new Resend(process.env.RESEND_API_KEY);
-  const from = process.env.RESEND_FROM || 'onboarding@resend.dev';
 
   const { data, error } = await resend.emails.send({
-    from,
+    from: fromAddress(),
     to,
-    subject: 'Reset Your Password - TrackMe',
+    subject: `Reset your ${BRAND} password`,
     html: `
       <!DOCTYPE html>
       <html>
@@ -42,10 +42,10 @@ const sendPasswordResetOtpEmail = async (to, otp) => {
       <body>
         <div class="container">
           <div class="header">
-            <p>We received a request to reset your TrackMe password.</p>
+            <p>We received a request to reset your ${BRAND} password.</p>
           </div>
 
-          <p>Use this code to reset your password (valid for 10 minutes):</p>
+          <p>Use this code to reset your password (valid for ${expiresInMinutes} minutes):</p>
 
           <div class="code-box">
             <div class="code">${otp}</div>
@@ -55,7 +55,7 @@ const sendPasswordResetOtpEmail = async (to, otp) => {
 
           <div class="footer">
             <p>Did not request this? You can safely ignore this email.</p>
-            <p>TrackMe © 2026</p>
+            <p>${BRAND} © ${new Date().getFullYear()}</p>
           </div>
         </div>
       </body>
