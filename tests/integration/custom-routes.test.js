@@ -1,3 +1,8 @@
+// Every test signs in a fresh manager, driver and sometimes a rider; together they exceed the
+// per-address ceiling on sign-ins (middleware/rateLimiters.js). Lift it before the app loads.
+process.env.AUTH_IP_RATE_LIMIT_MAX = '1000';
+process.env.API_RATE_LIMIT_MAX = '10000';
+
 const request = require('supertest');
 const app = require('../../src/server');
 const Driver = require('../../src/models/Driver');
@@ -7,12 +12,15 @@ const RouteRecordingRun = require('../../src/models/RouteRecordingRun');
 const DriverEnrollment = require('../../src/models/DriverEnrollment');
 const ManagerVehicleRequest = require('../../src/models/ManagerVehicleRequest');
 const { createProvisionalRoute } = require('../../src/utils/customRoute');
+const builder = require('../../src/services/customRouteBuilder');
 const { _pathCache } = require('../../src/controllers/routeGeometryController');
 const { encodePolyline } = require('../../src/utils/roadSnap');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const {
   createManager, createDriver, createRider, createSuperAdmin, authHeader
 } = require('./factories');
+
+jest.setTimeout(30000);
 
 // Custom routes: a manager marks a vehicle "custom", the driver records its first
 // rides, the rides are merged into one road-following line, and the manager
@@ -95,12 +103,27 @@ async function setupFleet() {
 const postRun = (fleet, body) =>
   request(app).post('/api/driver/custom-routes/runs').set(...fleet.asDriver()).send(body);
 
-// Submit n good rides.
-async function recordRides(fleet, n, offsets = [0, 0.00003, -0.00003, 0.00002, -0.00002, 0.00001]) {
+let superAdmin;
+const asSuperAdmin = () => authHeader(superAdmin.token);
+
+// The super-admin presses "Create route"; resolves once the background build has finished.
+async function approve(fleet) {
+  const res = await request(app).post(`/api/super-admin/custom-routes/${fleet.route.routeId}/create`).set(...asSuperAdmin());
+  await builder.whenIdle();
+  return res;
+}
+
+// Submit n good rides. When they complete the route it is sent to the super-admin; unless
+// told otherwise the super-admin then creates it, so the route ends up waiting for the manager.
+async function recordRides(fleet, n, offsets = [0, 0.00003, -0.00003, 0.00002, -0.00002, 0.00001], { approve: autoApprove = true } = {}) {
   const results = [];
   for (let i = 0; i < n; i += 1) {
     // eslint-disable-next-line no-await-in-loop
     results.push(await postRun(fleet, ride(offsets[i % offsets.length])));
+  }
+  if (autoApprove) {
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    if (route.status === 'PENDING_APPROVAL') await approve(fleet);
   }
   return results;
 }
@@ -111,6 +134,7 @@ beforeAll(async () => {
   process.env.NODE_ENV = 'test';
   await Driver.syncIndexes();
   await RouteRecordingRun.syncIndexes();
+  superAdmin = await createSuperAdmin({ name: 'Route Approver' });
 });
 
 afterAll(async () => {
@@ -240,16 +264,16 @@ describe('GET /api/driver/custom-routes/current', () => {
 });
 
 describe('POST /api/driver/custom-routes/runs', () => {
-  it('accepts a good ride, matches it to roads and counts it', async () => {
+  it('accepts a good ride and counts it at once; it is fitted to roads later, not at upload', async () => {
     const fleet = await setupFleet();
     const res = await postRun(fleet, ride());
     expect(res.status).toBe(201);
-    expect(res.body.data.run).toMatchObject({ status: 'ACCEPTED', runNumber: 1 });
+    expect(res.body.data.run).toMatchObject({ status: 'PENDING_MATCH', runNumber: 1 });
     expect(res.body.data.route).toMatchObject({ status: 'RECORDING', acceptedRuns: 1, requiredRuns: 5 });
-    expect(matchRawTrace).toHaveBeenCalledTimes(1);
+    expect(matchRawTrace).not.toHaveBeenCalled();
 
     const stored = await RouteRecordingRun.findById(res.body.data.run.id).lean();
-    expect(stored.matched.polyline).toBeTruthy();
+    expect(stored.matched.polyline).toBe('');
     expect(stored.points).toHaveLength(60);
   });
 
@@ -261,7 +285,6 @@ describe('POST /api/driver/custom-routes/runs', () => {
     expect(again.status).toBe(200);
     expect(again.body.data.run.id).toBe(first.body.data.run.id);
     expect(await RouteRecordingRun.countDocuments({ routeId: fleet.route.routeId })).toBe(1);
-    expect(matchRawTrace).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a ride with too few points, without matching it', async () => {
@@ -306,18 +329,23 @@ describe('POST /api/driver/custom-routes/runs', () => {
     expect((await postRun(fleet, body)).status).toBe(400);
   });
 
-  it('keeps a ride PENDING_MATCH when the matcher is down, and counts it once the matcher is back', async () => {
+  it('counts a ride even while the matcher is down: nothing is matched at upload', async () => {
     const fleet = await setupFleet();
-    matchRawTrace.mockRejectedValueOnce(new MatchUnavailable('down'));
-    const res = await postRun(fleet, ride());
-    expect(res.status).toBe(201);
-    expect(res.body.data.run.status).toBe('PENDING_MATCH');
-    expect(res.body.data.route.acceptedRuns).toBe(0);
-
-    // The app asks for progress later; that retries the stuck ride.
+    matchRawTrace.mockRejectedValue(new MatchUnavailable('down'));
+    try {
+      const res = await postRun(fleet, ride());
+      expect(res.status).toBe(201);
+      expect(res.body.data.run.status).toBe('PENDING_MATCH');
+      expect(res.body.data.route.acceptedRuns).toBe(1);
+    } finally {
+      matchRawTrace.mockReset();
+      matchRawTrace.mockImplementation(async (points) => ({
+        coords: points.map((p) => ({ lat: p.lat, lng: p.lng })), confidence: 0.9, provider: 'osrm', cleanedCount: points.length
+      }));
+    }
     const current = await request(app).get('/api/driver/custom-routes/current').set(...fleet.asDriver());
     expect(current.body.data.acceptedRuns).toBe(1);
-    expect(current.body.data.runs[0].status).toBe('ACCEPTED');
+    expect(current.body.data.runs[0].status).toBe('PENDING_MATCH');
   });
 
   it('refuses rides for a driver whose vehicle is not on a custom route', async () => {
@@ -339,7 +367,7 @@ describe('POST /api/driver/custom-routes/runs', () => {
       .delete(`/api/driver/custom-routes/runs/${accepted.body.data.run.id}`)
       .set(...b.asDriver());
     expect(res.status).toBe(404);
-    expect((await RouteRecordingRun.findById(accepted.body.data.run.id)).status).toBe('ACCEPTED');
+    expect((await RouteRecordingRun.findById(accepted.body.data.run.id)).status).toBe('PENDING_MATCH');
   });
 
   it('lets the driver discard a ride so it stops counting, and renumbers the rest', async () => {
@@ -351,44 +379,78 @@ describe('POST /api/driver/custom-routes/runs', () => {
       .set(...fleet.asDriver());
     expect(del.status).toBe(200);
     expect(del.body.data.route.acceptedRuns).toBe(1);
-    const left = await RouteRecordingRun.findOne({ routeId: fleet.route.routeId, status: 'ACCEPTED' });
+    const left = await RouteRecordingRun.findOne({ routeId: fleet.route.routeId, status: 'PENDING_MATCH' });
     expect(left.runNumber).toBe(1);
   });
 });
 
-describe('after the last ride', () => {
-  it('builds the route and hands it to the manager (PENDING_REVIEW)', async () => {
+describe('after the last ride: sent to the super-admin for approval', () => {
+  it('sends the route for approval and builds nothing yet', async () => {
     const fleet = await setupFleet();
-    const results = await recordRides(fleet, 5);
-    expect(results[4].body.data.route).toMatchObject({ status: 'PENDING_REVIEW', acceptedRuns: 5 });
+    const results = await recordRides(fleet, 5, undefined, { approve: false });
+    expect(results[4].body.data.route).toMatchObject({ status: 'PENDING_APPROVAL', acceptedRuns: 5 });
+    expect(matchRawTrace).not.toHaveBeenCalled();
 
     const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.pathPolyline).toBe('');
+    expect(route.recording.submittedAt).toBeTruthy();
+
+    // The manager is told it is with the super-admin; there is nothing for them to review yet.
+    const count = await request(app).get('/api/manager/custom-routes/count').set(...fleet.asManager());
+    expect(count.body.data.pendingReview).toBe(0);
+    const list = await request(app).get('/api/manager/custom-routes').set(...fleet.asManager());
+    expect(list.body.data[0]).toMatchObject({ status: 'PENDING_APPROVAL', acceptedRuns: 5 });
+  });
+
+  it('stops accepting rides once the route is with the super-admin, while it is built, and while it awaits review', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    for (const status of ['PENDING_APPROVAL', 'PROCESSING', 'PENDING_REVIEW']) {
+      // eslint-disable-next-line no-await-in-loop
+      await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status } });
+      // eslint-disable-next-line no-await-in-loop
+      const res = await postRun(fleet, ride());
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('NOT_RECORDING');
+    }
+  });
+
+  it('submits the route exactly once when the last two rides land together', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 3, undefined, { approve: false });
+    await Promise.all([postRun(fleet, ride(0.00001)), postRun(fleet, ride(-0.00001))]);
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_APPROVAL');
+    expect(route.recording.acceptedRuns).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('super-admin creates the route', () => {
+  it('turns the rides into a route and hands it to the manager (PENDING_REVIEW)', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+
+    const started = await request(app).post(`/api/super-admin/custom-routes/${fleet.route.routeId}/create`).set(...asSuperAdmin());
+    expect(started.status).toBe(202);
+    expect(started.body.data.status).toBe('PROCESSING');
+    await builder.whenIdle();
+
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_REVIEW');
     expect(route.pathPolyline).toBeTruthy();
     expect(route.distance).toBeGreaterThan(2);
     expect(route.stops).toHaveLength(2);
     expect(route.stops[0].stopName).toBe('School gate');
     expect(route.recording.confidence).toBeGreaterThan(0.9);
     expect(route.recording.warning).toBe('');
+    expect(route.recording.processingStartedAt).toBeTruthy();
+    expect(route.recording.processingFinishedAt).toBeTruthy();
+    expect(String(route.recording.processingStartedBy)).toBe(String(superAdmin.id));
+    expect(route.recording.buildError.code).toBe('');
+    expect(matchRawTrace).toHaveBeenCalledTimes(5);
 
     const count = await request(app).get('/api/manager/custom-routes/count').set(...fleet.asManager());
     expect(count.body.data.pendingReview).toBe(1);
-  });
-
-  it('stops accepting rides once the route is waiting for review', async () => {
-    const fleet = await setupFleet();
-    await recordRides(fleet, 5);
-    const res = await postRun(fleet, ride());
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('NOT_RECORDING');
-  });
-
-  it('builds the route exactly once when the last two rides land together', async () => {
-    const fleet = await setupFleet();
-    await recordRides(fleet, 3);
-    await Promise.all([postRun(fleet, ride(0.00001)), postRun(fleet, ride(-0.00001))]);
-    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
-    expect(route.status).toBe('PENDING_REVIEW');
-    expect(route.recording.acceptedRuns).toBeGreaterThanOrEqual(5);
   });
 
   it('flags RUNS_DISAGREE when the rides do not agree', async () => {
@@ -398,9 +460,204 @@ describe('after the last ride', () => {
       // eslint-disable-next-line no-await-in-loop
       await postRun(fleet, bulgedRide(amp));
     }
+    await approve(fleet);
     const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
     expect(route.status).toBe('PENDING_REVIEW');
     expect(route.recording.warning).toBe('RUNS_DISAGREE');
+  });
+
+  it('only one of two simultaneous starts wins', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    const url = `/api/super-admin/custom-routes/${fleet.route.routeId}/create`;
+    const [a, b] = await Promise.all([
+      request(app).post(url).set(...asSuperAdmin()),
+      request(app).post(url).set(...asSuperAdmin())
+    ]);
+    await builder.whenIdle();
+    expect([a.status, b.status].sort()).toEqual([202, 409]);
+    expect(matchRawTrace).toHaveBeenCalledTimes(5); // built once
+    expect((await Route.findOne({ routeId: fleet.route.routeId })).status).toBe('PENDING_REVIEW');
+  });
+
+  it('refuses a route that is not waiting for approval', async () => {
+    const fleet = await setupFleet();
+    const res = await request(app).post(`/api/super-admin/custom-routes/${fleet.route.routeId}/create`).set(...asSuperAdmin());
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('NOT_PENDING_APPROVAL');
+
+    await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status: 'PROCESSING' } });
+    const again = await request(app).post(`/api/super-admin/custom-routes/${fleet.route.routeId}/create`).set(...asSuperAdmin());
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe('ALREADY_PROCESSING');
+  });
+
+  it('is a 404 for a route that does not exist or is not a custom route', async () => {
+    expect((await request(app).post('/api/super-admin/custom-routes/NOPE-1/create').set(...asSuperAdmin())).status).toBe(404);
+    const plain = await Route.create({ routeId: `CR-PLAIN-R-${stamp}`, routeName: 'P', source: 'A', destination: 'B', distance: 1, fare: 1 });
+    expect((await request(app).post(`/api/super-admin/custom-routes/${plain.routeId}/create`).set(...asSuperAdmin())).status).toBe(404);
+  });
+
+  it('is for super-admins only', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    const url = `/api/super-admin/custom-routes/${fleet.route.routeId}/create`;
+    expect((await request(app).post(url)).status).toBe(401);
+    expect((await request(app).post(url).set(...fleet.asManager())).status).toBe(403);
+    expect((await request(app).post(url).set(...fleet.asDriver())).status).toBe(403);
+    expect((await Route.findOne({ routeId: fleet.route.routeId })).status).toBe('PENDING_APPROVAL');
+  });
+
+  it('when the matcher is down the route goes back to approval with the reason, and a retry finishes it without redoing finished rides', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    // Matches the first two rides, then goes down.
+    matchRawTrace
+      .mockImplementationOnce(async (points) => ({ coords: points.map((p) => ({ lat: p.lat, lng: p.lng })), confidence: 0.9, provider: 'osrm', cleanedCount: points.length }))
+      .mockImplementationOnce(async (points) => ({ coords: points.map((p) => ({ lat: p.lat, lng: p.lng })), confidence: 0.9, provider: 'osrm', cleanedCount: points.length }))
+      .mockRejectedValueOnce(new MatchUnavailable('down'));
+    await approve(fleet);
+
+    let route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_APPROVAL');
+    expect(route.recording.buildError.code).toBe('MATCHER_UNAVAILABLE');
+    expect(route.recording.buildError.message).toMatch(/try again/i);
+    expect(await RouteRecordingRun.countDocuments({ routeId: route.routeId, status: 'ACCEPTED' })).toBe(2);
+
+    const list = await request(app).get('/api/super-admin/custom-routes').set(...asSuperAdmin());
+    expect(list.body.data.find((r) => r.routeId === route.routeId).buildError.code).toBe('MATCHER_UNAVAILABLE');
+
+    matchRawTrace.mockClear();
+    await approve(fleet);
+    route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_REVIEW');
+    expect(route.recording.buildError.code).toBe('');
+    expect(matchRawTrace).toHaveBeenCalledTimes(3); // only the three not yet matched
+  });
+
+  it('drops a ride that is not on any road; with too few left the driver is asked for more', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    // The matcher finds no road for the third ride it is given.
+    matchRawTrace
+      .mockImplementationOnce(async (points) => ({ coords: points.map((p) => ({ lat: p.lat, lng: p.lng })), confidence: 0.9, provider: 'osrm', cleanedCount: points.length }))
+      .mockImplementationOnce(async (points) => ({ coords: points.map((p) => ({ lat: p.lat, lng: p.lng })), confidence: 0.9, provider: 'osrm', cleanedCount: points.length }))
+      .mockImplementationOnce(async () => ({ coords: [], confidence: 0, provider: 'osrm', cleanedCount: 0 }));
+    await approve(fleet);
+
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('RECORDING');
+    expect(route.recording.acceptedRuns).toBe(4);
+    expect(route.recording.buildError.code).toBe('TOO_FEW_MATCHED');
+    expect(route.recording.buildError.message).toMatch(/record 1 more ride/);
+    const dropped = await RouteRecordingRun.find({ routeId: route.routeId, status: 'REJECTED' }).lean();
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0].rejectReason).toBe('NOT_ON_ROAD');
+    const kept = await RouteRecordingRun.find({ routeId: route.routeId, status: 'ACCEPTED' }).sort({ runNumber: 1 }).lean();
+    expect(kept.map((r) => r.runNumber)).toEqual([1, 2, 3, 4]);
+
+    // The driver records one more ride; the route goes back to the super-admin.
+    const more = await postRun(fleet, ride(0.00004));
+    expect(more.status).toBe(201);
+    expect(more.body.data.route.status).toBe('PENDING_APPROVAL');
+  });
+
+  it('an unexpected error leaves the route startable again', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    matchRawTrace.mockRejectedValueOnce(new Error('boom'));
+    await approve(fleet);
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_APPROVAL');
+    expect(route.recording.buildError.code).toBe('FAILED');
+  });
+
+  it('a build interrupted by a restart is put back for approval', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status: 'PROCESSING' } });
+
+    expect(await builder.recoverInterruptedBuilds()).toBeGreaterThanOrEqual(1);
+    const route = await Route.findOne({ routeId: fleet.route.routeId }).lean();
+    expect(route.status).toBe('PENDING_APPROVAL');
+    expect(route.recording.buildError.code).toBe('INTERRUPTED');
+    expect(await builder.recoverInterruptedBuilds()).toBe(0);
+  });
+});
+
+describe('super-admin queue', () => {
+  it('lists routes waiting for approval with who, what and how much was recorded', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    const res = await request(app).get('/api/super-admin/custom-routes').set(...asSuperAdmin());
+    expect(res.status).toBe(200);
+    const row = res.body.data.find((r) => r.routeId === fleet.route.routeId);
+    expect(row).toMatchObject({
+      status: 'PENDING_APPROVAL',
+      acceptedRuns: 5,
+      requiredRuns: 5,
+      rides: { count: 5, points: 300 },
+      buildError: null
+    });
+    expect(row.rides.distanceM).toBeGreaterThan(5000);
+    expect(row.manager.name).toBe(fleet.manager.doc.name);
+    expect(row.vehicle.vehicleId).toBe(fleet.vehicle.vehicleId);
+    expect(row.driver.name).toBe('Recording Driver');
+    expect(row.submittedAt).toBeTruthy();
+    expect(row.pathPolyline).toBeUndefined();
+  });
+
+  it('shows the waiting and in-progress routes by default and any status on request', async () => {
+    const fleet = await setupFleet();
+    const base = await request(app).get('/api/super-admin/custom-routes').set(...asSuperAdmin());
+    expect(base.body.data.some((r) => r.routeId === fleet.route.routeId)).toBe(false); // still recording
+    const all = await request(app).get('/api/super-admin/custom-routes?status=RECORDING').set(...asSuperAdmin());
+    expect(all.body.data.some((r) => r.routeId === fleet.route.routeId)).toBe(true);
+    const both = await request(app).get('/api/super-admin/custom-routes?status=pending_approval,processing').set(...asSuperAdmin());
+    expect(both.status).toBe(200);
+    expect((await request(app).get('/api/super-admin/custom-routes?status=NOPE').set(...asSuperAdmin())).status).toBe(400);
+  });
+
+  it('counts routes waiting and being created (for the nav badge)', async () => {
+    const before = (await request(app).get('/api/super-admin/custom-routes/count').set(...asSuperAdmin())).body.data;
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    const waiting = (await request(app).get('/api/super-admin/custom-routes/count').set(...asSuperAdmin())).body.data;
+    expect(waiting.pendingApproval).toBe(before.pendingApproval + 1);
+    await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status: 'PROCESSING' } });
+    const busy = (await request(app).get('/api/super-admin/custom-routes/count').set(...asSuperAdmin())).body.data;
+    expect(busy).toMatchObject({ pendingApproval: before.pendingApproval, processing: before.processing + 1 });
+  });
+
+  it('shows every ride with its raw track (and its road line once made)', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    let detail = await request(app).get(`/api/super-admin/custom-routes/${fleet.route.routeId}`).set(...asSuperAdmin());
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.runs).toHaveLength(5);
+    expect(detail.body.data.runs[0]).toMatchObject({ runNumber: 1, status: 'PENDING_MATCH', pointCount: 60, stopCount: 2 });
+    expect(detail.body.data.runs[0].rawPolyline).toBeTruthy();
+    expect(detail.body.data.runs[0].matchedPolyline).toBe('');
+    expect(detail.body.data.pathPolyline).toBe('');
+
+    await approve(fleet);
+    detail = await request(app).get(`/api/super-admin/custom-routes/${fleet.route.routeId}`).set(...asSuperAdmin());
+    expect(detail.body.data.runs[0].matchedPolyline).toBeTruthy();
+    expect(detail.body.data.pathPolyline).toBeTruthy();
+    expect(detail.body.data.stops).toHaveLength(2);
+  });
+
+  it('is a 404 for an unknown route, and super-admin only', async () => {
+    const fleet = await setupFleet();
+    expect((await request(app).get('/api/super-admin/custom-routes/NOPE-9').set(...asSuperAdmin())).status).toBe(404);
+    for (const url of ['/api/super-admin/custom-routes', '/api/super-admin/custom-routes/count', `/api/super-admin/custom-routes/${fleet.route.routeId}`]) {
+      // eslint-disable-next-line no-await-in-loop
+      expect((await request(app).get(url)).status).toBe(401);
+      // eslint-disable-next-line no-await-in-loop
+      expect((await request(app).get(url).set(...fleet.asManager())).status).toBe(403);
+      // eslint-disable-next-line no-await-in-loop
+      expect((await request(app).get(url).set(...fleet.asDriver())).status).toBe(403);
+    }
   });
 });
 
@@ -440,6 +697,19 @@ describe('manager review and confirmation', () => {
     expect((await request(app).patch(url).set(...fleet.asManager()).send({ routeName: '  ' })).status).toBe(400);
     expect((await request(app).patch(url).set(...fleet.asManager()).send({ routeName: 'X', fare: -5 })).status).toBe(400);
     expect((await Route.findOne({ routeId: fleet.route.routeId })).status).toBe('PENDING_REVIEW');
+  });
+
+  it('cannot confirm a route the super-admin has not finished creating', async () => {
+    const fleet = await setupFleet();
+    await recordRides(fleet, 5, undefined, { approve: false });
+    for (const [status, text] of [['PENDING_APPROVAL', /waiting for a super admin/i], ['PROCESSING', /super admin is creating/i]]) {
+      // eslint-disable-next-line no-await-in-loop
+      await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status } });
+      // eslint-disable-next-line no-await-in-loop
+      const res = await request(app).patch(`/api/manager/custom-routes/${fleet.route.routeId}/confirm`).set(...fleet.asManager()).send({ routeName: 'Too early' });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(text);
+    }
   });
 
   it('cannot confirm a route that is still collecting rides, or confirm twice', async () => {
@@ -626,7 +896,7 @@ describe('who can see a custom route', () => {
     const id = fleet.route.routeId;
     const hasId = (res) => JSON.stringify(res.body).includes(id);
 
-    for (const status of ['RECORDING', 'PENDING_REVIEW', 'ACTIVE']) {
+    for (const status of ['RECORDING', 'PENDING_APPROVAL', 'PROCESSING', 'PENDING_REVIEW', 'ACTIVE']) {
       // eslint-disable-next-line no-await-in-loop
       await Route.updateOne({ routeId: id }, { $set: { status, isActive: true } });
       // eslint-disable-next-line no-await-in-loop

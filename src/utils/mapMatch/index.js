@@ -1,15 +1,21 @@
-// One entry point for map matching, so the provider can change (public OSRM for
-// development, a self-hosted OSRM/Valhalla for production) without touching
-// callers. Selected by MAP_MATCH_PROVIDER; only 'osrm' exists today.
+// One entry point for map matching, so the provider can change without touching callers.
+//
+// MAP_MATCH_PROVIDER:
+//   'auto'  (default) the self-hosted matcher when its road network has been built
+//           (scripts/build-osrm-data.js), otherwise the OSRM server at MAP_MATCH_URL
+//   'local' only the self-hosted matcher (fails with MatchUnavailable if it is not built)
+//   'osrm'  only the OSRM server at MAP_MATCH_URL (the public demo server by default,
+//           development only)
 
 const { cleanTrace } = require('./clean');
 const osrm = require('./osrm');
-
-const providers = { osrm };
+const local = require('./localOsrm');
 
 function provider() {
-  const name = String(process.env.MAP_MATCH_PROVIDER || 'osrm').toLowerCase();
-  return providers[name] || osrm;
+  const name = String(process.env.MAP_MATCH_PROVIDER || 'auto').toLowerCase();
+  if (name === 'osrm') return osrm;
+  if (name === 'local') return local;
+  return local.available() ? local : osrm;
 }
 
 /**
@@ -23,4 +29,4 @@ async function matchRawTrace(rawPoints, options) {
   return { ...result, cleanedCount: cleaned.length };
 }
 
-module.exports = { matchRawTrace, cleanTrace, MatchUnavailable: osrm.MatchUnavailable };
+module.exports = { matchRawTrace, cleanTrace, MatchUnavailable: osrm.MatchUnavailable, provider };

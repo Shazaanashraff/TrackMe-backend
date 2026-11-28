@@ -7,9 +7,10 @@ const Route = require('../models/Route');
 const RouteRecordingRun = require('../models/RouteRecordingRun');
 const { haversineKm } = require('../utils/geo');
 const {
+  COUNTED_RUN_STATUSES,
   sanitizeRunInput,
   checkRunQuality,
-  retryPendingMatches,
+  nextRunNumber,
   refreshRouteProgress
 } = require('../utils/customRoute');
 
@@ -47,21 +48,14 @@ exports.getCurrent = async (req, res, next) => {
     const { route } = await findDriverCustomRoute(req.user._id);
     if (!route) return res.status(200).json({ success: true, data: null });
 
-    // A ride saved while the matcher was down is re-tried whenever the app asks.
-    let fresh = route;
-    if (route.status === 'RECORDING') {
-      const retried = await retryPendingMatches(route.routeId);
-      if (retried > 0) fresh = (await refreshRouteProgress(route.routeId)) || route;
-    }
-
     const runs = await RouteRecordingRun.find({
-      routeId: fresh.routeId,
-      status: { $in: ['ACCEPTED', 'PENDING_MATCH'] }
+      routeId: route.routeId,
+      status: { $in: COUNTED_RUN_STATUSES }
     }).select('-points -stops -matched').sort({ createdAt: 1 });
 
     return res.status(200).json({
       success: true,
-      data: { ...routeSummary(fresh), runs: runs.map(runSummary) }
+      data: { ...routeSummary(route), runs: runs.map(runSummary) }
     });
   } catch (error) {
     next(error);
@@ -128,7 +122,8 @@ exports.submitRun = async (req, res, next) => {
         rejectReason
           // A rejected ride keeps no track: it will never be used.
           ? { ...base, status: 'REJECTED', rejectReason, points: [], stops: [] }
-          : { ...base, status: 'PENDING_MATCH', points, stops }
+          // Accepted and counted now; fitted to roads later, when a super-admin creates the route.
+          : { ...base, status: 'PENDING_MATCH', runNumber: await nextRunNumber(route.routeId), points, stops }
       );
     } catch (error) {
       if (error?.code === 11000) {
@@ -138,15 +133,10 @@ exports.submitRun = async (req, res, next) => {
       throw error;
     }
 
-    let freshRoute = route;
-    if (run.status === 'PENDING_MATCH') {
-      // One pass matches everything waiting - rides left over from an earlier outage
-      // first, then this one - so numbering stays in ride order and the matcher is
-      // called once per ride.
-      await retryPendingMatches(route.routeId);
-      run = (await RouteRecordingRun.findById(run._id)) || run;
-      freshRoute = (await refreshRouteProgress(route.routeId)) || route;
-    }
+    // The last ride sends the route to the super-admin for approval.
+    const freshRoute = run.status === 'PENDING_MATCH'
+      ? (await refreshRouteProgress(route.routeId)) || route
+      : route;
 
     return res.status(201).json({ success: true, data: { run: runSummary(run), route: routeSummary(freshRoute) } });
   } catch (error) {
@@ -179,7 +169,7 @@ exports.discardRun = async (req, res, next) => {
     await run.save();
 
     // Close the gap so the remaining rides are numbered 1..n again.
-    const remaining = await RouteRecordingRun.find({ routeId: route.routeId, status: 'ACCEPTED' }).sort({ runNumber: 1 });
+    const remaining = await RouteRecordingRun.find({ routeId: route.routeId, status: { $in: COUNTED_RUN_STATUSES } }).sort({ runNumber: 1 });
     for (let i = 0; i < remaining.length; i += 1) {
       if (remaining[i].runNumber !== i + 1) {
         remaining[i].runNumber = i + 1;

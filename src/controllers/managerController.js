@@ -264,7 +264,7 @@ exports.updateManagerVehicle = async (req, res, next) => {
       const route = await Route.findOne({
         routeId: updateData.routeId,
         isDeleted: false,
-        ...(changingRoute ? { status: { $nin: ['RECORDING', 'PENDING_REVIEW'] } } : {}),
+        ...(changingRoute ? { status: { $nin: Route.IN_PROGRESS_STATUSES } } : {}),
         $or: [{ managerId: null }, { managerId: req.user._id }]
       });
       if (!route) {
@@ -480,7 +480,7 @@ exports.createManagerVehicle = async (req, res, next) => {
       route = await Route.findOne({
         routeId: normalizedRouteId,
         isDeleted: false,
-        status: { $nin: ['RECORDING', 'PENDING_REVIEW'] },
+        status: { $nin: Route.IN_PROGRESS_STATUSES },
         $or: [{ managerId: null }, { managerId: req.user._id }]
       });
       if (!route) {
@@ -836,7 +836,7 @@ exports.getManagerAssignableRoutes = async (req, res, next) => {
       isDeleted: false,
       isActive: true,
       // Custom routes still being recorded or reviewed are not assignable yet.
-      status: { $nin: ['RECORDING', 'PENDING_REVIEW'] },
+      status: { $nin: Route.IN_PROGRESS_STATUSES },
       $or: [{ managerId: null }, { managerId: req.user._id }]
     }).select('routeId routeName source destination fare estimatedTime serviceType distance stopsCount stops origin');
 

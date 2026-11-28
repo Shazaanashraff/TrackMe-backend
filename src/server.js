@@ -122,6 +122,10 @@ const bootstrap = async () => {
     startupState.dbConnected = true;
     require('./services/communications').startDispatcher(io);
     require('./services/accountDeletion').startDeletionSweeper();
+    // A custom route being created when the server last stopped is not being created now.
+    require('./services/customRouteBuilder').recoverInterruptedBuilds()
+      .then((n) => { if (n) console.log(`${n} custom route build(s) interrupted by the restart were put back for approval`); })
+      .catch((e) => console.error('Could not recover interrupted route builds:', e.message));
     console.log(`✅ [${new Date().toISOString()}] DB connected (${Date.now() - startupState.startTime}ms)`);
 
     console.log(`⏱️  [${new Date().toISOString()}] Ensuring super admin account...`);

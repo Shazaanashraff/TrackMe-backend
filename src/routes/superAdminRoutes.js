@@ -31,6 +31,7 @@ const {
 } = require('../middleware/validators');
 const { handleValidationErrors } = require('../middleware/errorHandler');
 const { protect, requireSuperAdmin } = require('../middleware/auth');
+const customRoutes = require('../controllers/superAdminCustomRoutesController');
 const diagnostics = require('../controllers/superAdminDiagnosticsController');
 const {
   getSuperAdminEnrollmentSchema,
@@ -44,8 +45,12 @@ router.get('/operations', getOperationsOverview);
 router.get('/operations/:managerId', validateManagerId, handleValidationErrors, getManagerVehicleDetails);
 router.get('/vehicle-requests', validateManagerIdQuery, handleValidationErrors, getPendingVehicleRequests);
 router.patch('/vehicle-requests/:requestId/review', validateVehicleRequestId, handleValidationErrors, reviewVehicleRequest);
+router.get('/custom-routes', customRoutes.listCustomRoutes);
+router.get('/custom-routes/count', customRoutes.countCustomRoutes);
+router.get('/custom-routes/:routeId', customRoutes.getCustomRoute);
 router.get('/custom-routes/:routeId/integrity', diagnostics.getCustomRouteIntegrity);
 router.get('/google-usage', diagnostics.getGoogleUsage);
+router.post('/custom-routes/:routeId/create', customRoutes.createRoute);
 router.get('/audit-logs', validateManagerIdQuery, handleValidationErrors, getAuditLogs);
 
 router.get('/organizations', getOrganizations);

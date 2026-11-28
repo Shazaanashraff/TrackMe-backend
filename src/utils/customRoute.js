@@ -132,29 +132,26 @@ async function checkRunQuality(routeId, points) {
   return '';
 }
 
+// A ride counts toward "ride n of N" as soon as it passes the quality gate at upload
+// (PENDING_MATCH: received, not yet fitted to a road) and stays counted once matched (ACCEPTED).
+const COUNTED_RUN_STATUSES = ['PENDING_MATCH', 'ACCEPTED'];
+
 /**
- * Map-match one stored run. On success the run becomes ACCEPTED and gets its number;
- * when the matcher is unreachable it stays PENDING_MATCH (retried later); when the
- * trace is not on any road it is REJECTED.
- * Returns the updated run document.
+ * Fit one stored ride to the road network. The ride becomes ACCEPTED with its matched line,
+ * or REJECTED (NOT_ON_ROAD) when the trace is not on any road.
+ * Returns 'MATCHED' | 'NOT_ON_ROAD'. Throws MatchUnavailable when the matcher cannot answer
+ * (the ride is left as it was, so the attempt can simply be repeated).
  */
-async function matchAndAcceptRun(run) {
-  let result;
-  try {
-    result = await matchRawTrace(run.points.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t, acc: p.acc })));
-  } catch (error) {
-    if (error instanceof MatchUnavailable) return run; // stays PENDING_MATCH
-    throw error;
-  }
+async function matchRun(run) {
+  const result = await matchRawTrace(run.points.map((p) => ({ lat: p.lat, lng: p.lng, t: p.t, acc: p.acc })));
 
   if (!result.coords || result.coords.length < 2) {
     run.status = 'REJECTED';
     run.rejectReason = 'NOT_ON_ROAD';
     await run.save();
-    return run;
+    return 'NOT_ON_ROAD';
   }
 
-  const acceptedCount = await RouteRecordingRun.countDocuments({ routeId: run.routeId, status: 'ACCEPTED' });
   run.matched = {
     polyline: encodePolyline(result.coords),
     confidence: result.confidence,
@@ -163,52 +160,44 @@ async function matchAndAcceptRun(run) {
   };
   run.status = 'ACCEPTED';
   run.rejectReason = '';
-  run.runNumber = acceptedCount + 1;
   await run.save();
-  return run;
+  return 'MATCHED';
+}
+
+/** The number a ride gets when it is received: the next free place among the counted rides. */
+async function nextRunNumber(routeId) {
+  return (await RouteRecordingRun.countDocuments({ routeId, status: { $in: COUNTED_RUN_STATUSES } })) + 1;
 }
 
 /**
- * Re-try any rides that could not be matched earlier (matcher was down).
- */
-async function retryPendingMatches(routeId) {
-  const pending = await RouteRecordingRun.find({ routeId, status: 'PENDING_MATCH' }).sort({ createdAt: 1 });
-  for (const run of pending) {
-    // eslint-disable-next-line no-await-in-loop
-    await matchAndAcceptRun(run);
-  }
-  return pending.length;
-}
-
-/**
- * After a ride is accepted: refresh the progress counter and, the first time the
- * route has enough rides, build it and hand it to the manager for review.
+ * After a ride is received: refresh the progress counter and, the first time the route has
+ * enough rides, send it to the super-admin for approval (RECORDING -> PENDING_APPROVAL).
+ * Nothing is fitted to roads here; that happens when the super-admin creates the route.
  * Returns the fresh Route.
  */
 async function refreshRouteProgress(routeId) {
-  const acceptedCount = await RouteRecordingRun.countDocuments({ routeId, status: 'ACCEPTED' });
+  const counted = await RouteRecordingRun.countDocuments({ routeId, status: { $in: COUNTED_RUN_STATUSES } });
   const route = await Route.findOneAndUpdate(
     { routeId, origin: 'RECORDED', isDeleted: false },
-    { $set: { 'recording.acceptedRuns': acceptedCount } },
+    { $set: { 'recording.acceptedRuns': counted } },
     { new: true }
   );
   if (!route) return null;
 
-  if (route.status === 'RECORDING' && acceptedCount >= route.recording.requiredRuns) {
-    // Only the request that wins this flip builds the route.
-    const claimed = await Route.findOneAndUpdate(
+  if (route.status === 'RECORDING' && counted >= route.recording.requiredRuns) {
+    // Only the request that wins this flip submits the route.
+    const submitted = await Route.findOneAndUpdate(
       { routeId, status: 'RECORDING' },
-      { $set: { status: 'PENDING_REVIEW' } },
+      {
+        $set: {
+          status: 'PENDING_APPROVAL',
+          'recording.submittedAt': new Date(),
+          'recording.buildError': { code: '', message: '', at: null }
+        }
+      },
       { new: true }
     );
-    if (claimed) {
-      try {
-        return await buildRouteFromRuns(claimed);
-      } catch (error) {
-        await Route.updateOne({ routeId }, { $set: { status: 'RECORDING' } });
-        throw error;
-      }
-    }
+    if (submitted) return submitted;
   }
   return route;
 }
@@ -301,8 +290,9 @@ module.exports = {
   generateCustomRouteId,
   sanitizeRunInput,
   checkRunQuality,
-  matchAndAcceptRun,
-  retryPendingMatches,
+  COUNTED_RUN_STATUSES,
+  matchRun,
+  nextRunNumber,
   refreshRouteProgress,
   buildRouteFromRuns,
   invalidatePathCache,

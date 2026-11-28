@@ -9,7 +9,7 @@ const RouteRecordingRun = require('../models/RouteRecordingRun');
 const { writeAuditLog } = require('../utils/managerAudit');
 const { invalidatePathCache, requiredRuns } = require('../utils/customRoute');
 
-const STATUSES = ['RECORDING', 'PENDING_REVIEW', 'ACTIVE'];
+const STATUSES = ['RECORDING', 'PENDING_APPROVAL', 'PROCESSING', 'PENDING_REVIEW', 'ACTIVE'];
 const MAX_EXTRA_RUNS = 3;
 const MAX_STOPS = 100;
 
@@ -26,6 +26,11 @@ const listItem = (route, vehicle, driver) => ({
   confidence: route.recording?.confidence ?? null,
   warning: route.recording?.warning || '',
   builtAt: route.recording?.builtAt || null,
+  submittedAt: route.recording?.submittedAt || null,
+  // Set when the last attempt to create the route did not finish (see Route.recording.buildError).
+  buildError: route.recording?.buildError?.code
+    ? { code: route.recording.buildError.code, message: route.recording.buildError.message }
+    : null,
   hasLiveLine: Boolean(route.pathPolyline),
   vehicle: vehicle ? { vehicleId: vehicle.vehicleId, vehicleName: vehicle.vehicleName } : null,
   driver: driver ? { name: driver.name } : null,
@@ -142,6 +147,13 @@ const cleanStops = (input) => {
   return stops;
 };
 
+const confirmRefusal = (status) => ({
+  ACTIVE: 'This route is already confirmed',
+  RECORDING: 'This route is still collecting rides',
+  PENDING_APPROVAL: 'This route is waiting for a super admin to create it',
+  PROCESSING: 'A super admin is creating this route'
+}[status] || 'This route is not ready to confirm');
+
 // @desc    Confirm a built route: name it and put it live
 // @route   PATCH /api/manager/custom-routes/:routeId/confirm
 exports.confirmCustomRoute = async (req, res, next) => {
@@ -161,7 +173,7 @@ exports.confirmCustomRoute = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         code: 'NOT_PENDING_REVIEW',
-        message: route.status === 'ACTIVE' ? 'This route is already confirmed' : 'This route is still collecting rides'
+        message: confirmRefusal(route.status)
       });
     }
 

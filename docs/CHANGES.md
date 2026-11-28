@@ -34,6 +34,18 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Migration:** none (collection is created on first write).
 - **Follow-ups / known issues:** Maps JavaScript map loads (web builds) are not visible server-side — use Cloud Console metrics. Cost rates are estimates. Pre-existing failures seen while regression-testing, not caused by this change: `places-proxy` "derives a precise name" (expects "Pathanwatta Road", gets "Pathanwatta Road, Atalgoda"), `route-path` single-stop, and `custom-routes` (expects 5 required rides, gets 3 — another session's uncommitted change). user-app `ManageProfilesScreen` mints a new Places session token each render (not fixed).
 
+## 2026-11-28 — Approve a vehicle request that has no driver + ride simulator script
+- **Branch:** feat/self-hosted-matcher-approval
+- **Modules touched:** [custom-routes](modules/CUSTOM_ROUTES.md), [admin](modules/ADMIN.md)
+- **What changed:** `reviewVehicleRequest` (CREATE_VEHICLE_ACCOUNT) no longer assumes the request carries a driver. The manager's Add Vehicle dialog is vehicle-only (drivers are added afterwards on the Drivers page), so a manager's 2nd+ vehicle could never be approved ("Email is required; Path `password` is required"). With no driver in the payload the vehicle is created with `driverId: null`, as a manager's first vehicle already is. New dev script `scripts/simulate-custom-rides.js` uploads N noisy simulated rides for a driver on a RECORDING custom route.
+- **Why:** unblocking custom-route vehicles created through the UI.
+- **Contract impact:** none (a request with a driver behaves exactly as before).
+- **Tests:** `tests/integration/review-vehicle-request-branches.test.js` — driver-less approval (existing route) and driver-less CUSTOM-route approval.
+- **Docs updated:** TESTING_GUIDE row.
+- **Migration:** none
+- **Follow-ups / known issues:** an error thrown mid-approval (after the claim) leaves the request APPROVED with no vehicle — the `catch` does not call `releaseClaim`. `review-vehicle-request-concurrency.test.js` already times out on a clean checkout. Integration tests read `.env`, so `CUSTOM_ROUTE_REQUIRED_RUNS` in a dev `.env` makes `custom-routes.test.js` fail — override it when running.
+
+
 ## 2026-11-04: Custom routes - named stops, "driver has arrived" alert, matcher radius fix
 - **Branch:** main
 - **Modules touched:** custom-routes ([CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md)), realtime ([REALTIME.md](modules/REALTIME.md)), notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md))
@@ -205,6 +217,15 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Migration:** none. Render picks it up on deploy; the backend's URL does not need adding to
   `CLIENT_ORIGINS`.
 - **Follow-ups / known issues:** none.
+
+## 2026-10-15 — scripts/seed-play-reviewers.js (Google Play review accounts)
+- **Branch:** (working tree)
+- **Modules touched:** scripts only (AUTH / DRIVER flows reused, unchanged)
+- **What changed:** New one-shot script creating one passenger and one driver review account in the database `MONGODB_URI` points at, via `createIdentityWithProfile` + `ensureLegacyRider` and `Driver.create` + `ensureDriverEnrollmentKey`. Dry-run by default (prints the target DB), `--yes` to write, `--reset-passwords` to rotate. Random passwords go to a git-ignored `.play-reviewer-credentials.txt`, never to the console.
+- **Why:** Play Console "App access" needs working reviewer logins for both apps.
+- **Tests:** none — operational script, not run in CI; only syntax-checked. Not yet executed against any database.
+- **Docs updated:** n/a
+- **Follow-ups / known issues:** driver has no vehicle; the reviewer registers one in-app.
 
 ## 2026-10-02 — App release / version control (new module)
 - **Branch:** claude/trackme-audit-continuation-mhff9p

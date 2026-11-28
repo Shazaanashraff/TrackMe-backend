@@ -996,6 +996,9 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         return res.status(409).json({ success: false, message: 'Cannot approve request: vehicle already exists' });
       }
 
+      // A manager's request carries no driver when the driver is added later on the
+      // Drivers page (same as a manager's first vehicle, which is created outright).
+      const hasDriver = Boolean(String(driverPayload.name || '').trim());
       const driverEmail = String(driverPayload.email || '').toLowerCase();
       const driverFields = {
         name: driverPayload.name,
@@ -1009,68 +1012,71 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         managerId: requestDoc.managerId
       };
 
-      // An email already on a driver may only be reused when that driver
-      // belongs to the manager who requested this vehicle. Reusing anybody
-      // else's would hand their account over, since the request carries a new
-      // password.
-      if (driverEmail) {
-        const existingDriverAccount = await Driver.findOne({ email: driverEmail });
-        if (existingDriverAccount
-          && String(existingDriverAccount.managerId || '') !== String(requestDoc.managerId)) {
-          await releaseClaim();
-          return res.status(409).json({
-            success: false,
-            message: 'Cannot approve request: a driver with this email already exists'
-          });
-        }
-      }
+      let driver = null;
 
-      const existingIdentity = await findIdentityByEmail(driverEmail);
-      let driver;
-
-      if (!existingIdentity) {
-        // Nobody owns this email yet — create the login provisionally so the password
-        // the manager supplied stands until the driver first signs in.
-        ({ doc: driver } = await createIdentityWithProfile({
-          email: driverEmail,
-          password: driverPayload.password,
-          isEmailVerified: true,
-          isProvisional: true,
-          role: 'driver',
-          fields: driverFields
-        }));
-      } else {
-        try {
-          // This email already has a TrackMe login (often the person's own rider
-          // account). Attach the driver role to it. Crucially we do NOT touch the
-          // password: overwriting it here would let any manager take over the rider
-          // account behind any email they type into the bus-request form.
-          const attached = await attachProfile({
-            identityId: existingIdentity._id,
-            role: 'driver',
-            fields: driverFields
-          });
-          driver = attached.doc;
-
-          // Reusing an existing driver profile: refresh the details the manager sent,
-          // re-enable it, but never the credentials.
-          if (!attached.created) {
-            driver.isActive = true;
-            driver.managerId = requestDoc.managerId;
-            if (driverPayload.phoneNumber) driver.phoneNumber = String(driverPayload.phoneNumber).trim();
-            if (driverPayload.nicNumber) driver.nicNumber = String(driverPayload.nicNumber).trim();
-            if (driverPayload.licenseCardNumber) driver.licenseCardNumber = String(driverPayload.licenseCardNumber).trim();
-            await driver.save();
-          }
-        } catch (attachError) {
-          if (attachError instanceof SuperAdminIsolationError) {
+      if (hasDriver) {
+        // An email already on a driver may only be reused when that driver
+        // belongs to the manager who requested this vehicle. Reusing anybody
+        // else's would hand their account over, since the request carries a new
+        // password.
+        if (driverEmail) {
+          const existingDriverAccount = await Driver.findOne({ email: driverEmail });
+          if (existingDriverAccount
+            && String(existingDriverAccount.managerId || '') !== String(requestDoc.managerId)) {
+            await releaseClaim();
             return res.status(409).json({
               success: false,
-              code: attachError.code,
-              message: 'Cannot approve request: that email belongs to a super-admin account'
+              message: 'Cannot approve request: a driver with this email already exists'
             });
           }
-          throw attachError;
+        }
+
+        const existingIdentity = await findIdentityByEmail(driverEmail);
+
+        if (!existingIdentity) {
+          // Nobody owns this email yet — create the login provisionally so the password
+          // the manager supplied stands until the driver first signs in.
+          ({ doc: driver } = await createIdentityWithProfile({
+            email: driverEmail,
+            password: driverPayload.password,
+            isEmailVerified: true,
+            isProvisional: true,
+            role: 'driver',
+            fields: driverFields
+          }));
+        } else {
+          try {
+            // This email already has a TrackMe login (often the person's own rider
+            // account). Attach the driver role to it. Crucially we do NOT touch the
+            // password: overwriting it here would let any manager take over the rider
+            // account behind any email they type into the bus-request form.
+            const attached = await attachProfile({
+              identityId: existingIdentity._id,
+              role: 'driver',
+              fields: driverFields
+            });
+            driver = attached.doc;
+
+            // Reusing an existing driver profile: refresh the details the manager sent,
+            // re-enable it, but never the credentials.
+            if (!attached.created) {
+              driver.isActive = true;
+              driver.managerId = requestDoc.managerId;
+              if (driverPayload.phoneNumber) driver.phoneNumber = String(driverPayload.phoneNumber).trim();
+              if (driverPayload.nicNumber) driver.nicNumber = String(driverPayload.nicNumber).trim();
+              if (driverPayload.licenseCardNumber) driver.licenseCardNumber = String(driverPayload.licenseCardNumber).trim();
+              await driver.save();
+            }
+          } catch (attachError) {
+            if (attachError instanceof SuperAdminIsolationError) {
+              return res.status(409).json({
+                success: false,
+                code: attachError.code,
+                message: 'Cannot approve request: that email belongs to a super-admin account'
+              });
+            }
+            throw attachError;
+          }
         }
       }
 
@@ -1087,7 +1093,7 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         await Vehicle.create({
           ...vehiclePayload,
           managerId: requestDoc.managerId,
-          driverId: driver._id,
+          driverId: driver ? driver._id : null,
           isActive: true,
           isDeleted: false
         });

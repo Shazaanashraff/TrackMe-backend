@@ -14,3 +14,7 @@ yarn-error.log*
 pnpm-debug.log*
 # Dev-server output redirected to a file (e.g. backend-run.log from `npm run dev`).
 *.log
+.play-reviewer-credentials.txt
+
+# Self-hosted map matcher road network (built by scripts/build-osrm-data.js)
+data/osrm/

@@ -2,9 +2,16 @@ const mongoose = require('mongoose');
 
 const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
 const ORIGIN_TYPES = ['SYSTEM', 'RECORDED'];
-// RECORDING = custom route still collecting its recording rides; PENDING_REVIEW = rides
-// merged, waiting for the manager to confirm; ACTIVE = live. Public routes are always ACTIVE.
-const ROUTE_STATUSES = ['ACTIVE', 'RECORDING', 'PENDING_REVIEW'];
+// A custom route moves through:
+//   RECORDING         the driver is still recording rides
+//   PENDING_APPROVAL  all rides are in; waiting for a super-admin to create the route
+//   PROCESSING        a super-admin started it; the rides are being fitted to roads
+//   PENDING_REVIEW    built; waiting for the manager to confirm
+//   ACTIVE            live
+// Public routes are always ACTIVE.
+const ROUTE_STATUSES = ['ACTIVE', 'RECORDING', 'PENDING_APPROVAL', 'PROCESSING', 'PENDING_REVIEW'];
+// Every custom-route status before it is live: such a route is not assignable and not shown to riders.
+const IN_PROGRESS_STATUSES = ['RECORDING', 'PENDING_APPROVAL', 'PROCESSING', 'PENDING_REVIEW'];
 
 const routeSchema = new mongoose.Schema({
   routeId: {
@@ -106,8 +113,8 @@ const routeSchema = new mongoose.Schema({
     enum: ORIGIN_TYPES,
     default: 'SYSTEM'
   },
-  // Custom (driver-recorded) routes move RECORDING -> PENDING_REVIEW -> ACTIVE and are
-  // hidden from riders until ACTIVE. See docs/modules/CUSTOM_ROUTES.md.
+  // Custom (driver-recorded) routes move RECORDING -> PENDING_APPROVAL -> PROCESSING ->
+  // PENDING_REVIEW -> ACTIVE and are hidden from riders until ACTIVE. See docs/modules/CUSTOM_ROUTES.md.
   status: {
     type: String,
     enum: ROUTE_STATUSES,
@@ -128,6 +135,19 @@ const routeSchema = new mongoose.Schema({
     // '' or 'RUNS_DISAGREE' (the rides did not agree well enough to trust blindly)
     warning: { type: String, default: '' },
     builtAt: { type: Date, default: null },
+    // When the last ride came in and the route was sent to the super-admin for approval.
+    submittedAt: { type: Date, default: null },
+    // The super-admin's "create route" run: who started it and when it started / finished.
+    processingStartedAt: { type: Date, default: null },
+    processingStartedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'SuperAdmin', default: null },
+    processingFinishedAt: { type: Date, default: null },
+    // Why the last attempt did not produce a route (empty when it did, or none was made):
+    // MATCHER_UNAVAILABLE | TOO_FEW_MATCHED | INTERRUPTED | FAILED
+    buildError: {
+      code: { type: String, default: '' },
+      message: { type: String, default: '' },
+      at: { type: Date, default: null }
+    },
     // Candidate geometry while a live route is being re-recorded: it replaces the
     // live line only when the manager confirms, so a live route is never blanked.
     candidate: {
@@ -152,4 +172,6 @@ routeSchema.index({ serviceType: 1, isActive: 1, isDeleted: 1 });
 routeSchema.index({ managerId: 1, status: 1, isDeleted: 1 });
 routeSchema.index({ province: 1 });
 
-module.exports = mongoose.model('Route', routeSchema);
+const Route = mongoose.model('Route', routeSchema);
+Route.IN_PROGRESS_STATUSES = IN_PROGRESS_STATUSES;
+module.exports = Route;

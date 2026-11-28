@@ -122,6 +122,72 @@ describe('PATCH /api/super-admin/vehicle-requests/:requestId/review — remainin
     expect(auditEntry).not.toBeNull();
   });
 
+  // The manager's Add Vehicle dialog is vehicle-only (drivers are added afterwards on the Drivers
+  // page), so a second vehicle's request carries no `driver`. Approval used to fail with
+  // "Email is required; Path `password` is required" because it always minted a driver.
+  it('approves a request that carries no driver: the vehicle is created with no driver and no Driver is minted', async () => {
+    const vehicleId = `BR-VEH-NODRIVER-${stamp}`;
+    const driversBefore = await Driver.countDocuments();
+    const requestDoc = await ManagerVehicleRequest.create({
+      type: 'CREATE_VEHICLE_ACCOUNT',
+      managerId: manager.id,
+      vehicleId,
+      payload: {
+        vehicle: {
+          vehicleId,
+          vehicleName: 'No Driver Vehicle',
+          numberPlate: `ND-${vehicleId}`,
+          routeId: route.routeId,
+          vehicleType: 'AC',
+          serviceType: 'PUBLIC'
+        },
+        driver: null
+      }
+    });
+
+    const res = await review(requestDoc._id, { decision: 'APPROVE' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('APPROVED');
+    const vehicle = await Vehicle.findOne({ vehicleId });
+    expect(vehicle).not.toBeNull();
+    expect(String(vehicle.managerId)).toBe(String(manager.id));
+    expect(vehicle.driverId).toBeNull();
+    expect(await Driver.countDocuments()).toBe(driversBefore);
+  });
+
+  it('approves a driver-less CUSTOM-route request: the vehicle is created on a RECORDING provisional route', async () => {
+    const vehicleId = `BR-VEH-NODRIVER-CUSTOM-${stamp}`;
+    const requestDoc = await ManagerVehicleRequest.create({
+      type: 'CREATE_VEHICLE_ACCOUNT',
+      managerId: manager.id,
+      vehicleId,
+      payload: {
+        routeMode: 'CUSTOM',
+        vehicle: {
+          vehicleId,
+          vehicleName: 'No Driver Custom Vehicle',
+          numberPlate: `NDC-${vehicleId}`,
+          vehicleType: 'AC',
+          serviceType: 'PUBLIC'
+        },
+        driver: null
+      }
+    });
+
+    const res = await review(requestDoc._id, { decision: 'APPROVE' });
+
+    expect(res.status).toBe(200);
+    const vehicle = await Vehicle.findOne({ vehicleId });
+    expect(vehicle).not.toBeNull();
+    expect(vehicle.driverId).toBeNull();
+    const customRoute = await Route.findOne({ routeId: vehicle.routeId });
+    expect(customRoute).not.toBeNull();
+    expect(customRoute.origin).toBe('RECORDED');
+    expect(customRoute.status).toBe('RECORDING');
+    expect(String(customRoute.managerId)).toBe(String(manager.id));
+  });
+
   it('rejects a request without touching the vehicle collection, and audit-logs the rejection', async () => {
     const vehicleId = `BR-VEH-REJECT-${stamp}`;
     const requestDoc = await createVehicleRequest({
