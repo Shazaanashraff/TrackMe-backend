@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 
-const ACTOR_MODEL_BY_ROLE = { admin: 'Manager', 'super-admin': 'SuperAdmin' };
+// A driver acts on the manager's behalf in one place: creating a vehicle's custom route
+// (CUSTOM_ROUTE_CREATED_BY_DRIVER, see docs/modules/CUSTOM_ROUTES.md).
+const ACTOR_MODEL_BY_ROLE = { admin: 'Manager', 'super-admin': 'SuperAdmin', driver: 'Driver' };
 
 const managerAuditLogSchema = new mongoose.Schema({
   managerId: {
@@ -32,15 +34,15 @@ const managerAuditLogSchema = new mongoose.Schema({
   },
   actorRole: {
     type: String,
-    enum: ['admin', 'super-admin'],
+    enum: ['admin', 'super-admin', 'driver'],
     required: true
   },
   // Derived from actorRole (see pre-validate hook below) so actorId can be
-  // populated correctly even though it points to two different collections
-  // depending on whether the actor was a manager or the super-admin.
+  // populated correctly even though it points to different collections
+  // depending on who the actor was.
   actorModel: {
     type: String,
-    enum: ['Manager', 'SuperAdmin']
+    enum: ['Manager', 'SuperAdmin', 'Driver']
   },
   actorId: {
     type: mongoose.Schema.Types.ObjectId,

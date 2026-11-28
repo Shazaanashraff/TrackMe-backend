@@ -103,11 +103,13 @@ const postRun = (fleet, body, routeId) =>
     .send(routeId ? { ...body, routeId } : body);
 const current = (fleet) => request(app).get('/api/driver/custom-routes/current').set(...fleet.asDriver());
 
+// Records n more rides. Starts at OFFSETS[1]: the first ride of each journey was sent
+// with offset 0, and an identical track is rightly rejected as DUPLICATE.
 async function record(fleet, make, routeId, n) {
   const out = [];
   for (let i = 0; i < n; i += 1) {
     // eslint-disable-next-line no-await-in-loop
-    out.push(await postRun(fleet, make(OFFSETS[i % OFFSETS.length]), routeId));
+    out.push(await postRun(fleet, make(OFFSETS[(i + 1) % OFFSETS.length]), routeId));
   }
   return out;
 }
