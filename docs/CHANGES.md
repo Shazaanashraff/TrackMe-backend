@@ -23,6 +23,17 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-11-28 — Google API usage counting + custom-route journey integrity check
+- **Branch:** main
+- **Modules touched:** [eta-transit](modules/ETA_TRANSIT.md) (doc written for the Google half), [custom-routes](modules/CUSTOM_ROUTES.md)
+- **What changed:** Every paid Google request the server makes (places autocomplete/details, reverse geocode, walk, transit plan, route-line lookup) now goes through `utils/googleApiUsage.trackedFetch`, which counts it per UTC day/service in a new `GoogleApiUsage` collection (batched writes), keeps a 500-call in-memory recent list, and logs one `[google-api]` line per call. Route lines served from memory/storage/recorded are counted as cache hits (avoided calls). New super-admin `GET /api/super-admin/google-usage` (totals, per service/day/hour, est. cost, cache-hit rate, active callers, system counts) and `GET /api/super-admin/custom-routes/:routeId/integrity` (per-ride saved points, gaps, jumps, accuracy, stops vs line, matched line). CLI: `scripts/google-usage-report.js`, `scripts/inspect-custom-route.js`.
+- **Why:** to see how many Google calls are made (billing) and confirm custom-route journeys are stored correctly before optimising.
+- **Contract impact:** none to existing endpoints (additive super-admin endpoints; `trackedFetch` returns the unchanged Response). `rateLimiters.js` also exports `callerKey`.
+- **Tests:** `tests/unit/google-api-usage.test.js`, `tests/unit/journey-integrity.test.js`, `tests/integration/super-admin-diagnostics.test.js` (401/403 + wiring; mutation-checked by reverting walk to plain `fetch`).
+- **Docs updated:** `modules/ETA_TRANSIT.md` (written), `modules/CUSTOM_ROUTES.md` (endpoint + tests), TESTING_GUIDE rows, `.env.example` (`GOOGLE_API_LOG`, `GOOGLE_API_RATES`), `scripts/seed-sandbox.js` wipes the new collection.
+- **Migration:** none (collection is created on first write).
+- **Follow-ups / known issues:** Maps JavaScript map loads (web builds) are not visible server-side — use Cloud Console metrics. Cost rates are estimates. Pre-existing failures seen while regression-testing, not caused by this change: `places-proxy` "derives a precise name" (expects "Pathanwatta Road", gets "Pathanwatta Road, Atalgoda"), `route-path` single-stop, and `custom-routes` (expects 5 required rides, gets 3 — another session's uncommitted change). user-app `ManageProfilesScreen` mints a new Places session token each render (not fixed).
+
 ## 2026-11-04: Custom routes - named stops, "driver has arrived" alert, matcher radius fix
 - **Branch:** main
 - **Modules touched:** custom-routes ([CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md)), realtime ([REALTIME.md](modules/REALTIME.md)), notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md))

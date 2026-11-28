@@ -32,6 +32,7 @@ const VehicleLiveLocation = require('../src/models/VehicleLiveLocation');
 const Notification = require('../src/models/Notification');
 const RouteRecordingRun = require('../src/models/RouteRecordingRun');
 const HouseholdPlace = require('../src/models/HouseholdPlace');
+const GoogleApiUsage = require('../src/models/GoogleApiUsage');
 const { encodePolyline } = require('../src/utils/roadSnap');
 const { createIdentityWithProfile } = require('../src/utils/identityRegistry');
 const { graceMs } = require('../src/services/accountDeletion');
@@ -82,6 +83,8 @@ async function wipeCollections() {
     Notification.deleteMany({ recipientRole: 'manager' }),
     RouteRecordingRun.deleteMany({}),
     HouseholdPlace.deleteMany({}),
+    // Counters only, filled by use (no fixture needed): start the sandbox from zero.
+    GoogleApiUsage.deleteMany({}),
     Notification.deleteMany({ type: 'VEHICLE_ARRIVAL' }),
   ]);
 }

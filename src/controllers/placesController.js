@@ -5,6 +5,8 @@
 // the only thing that ever holds or transmits the key. Do NOT echo the key back
 // in any response or log line.
 
+const { trackedFetch } = require('../utils/googleApiUsage');
+
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 const GEOCODE_BASE = 'https://maps.googleapis.com/maps/api/geocode/json';
 
@@ -39,7 +41,7 @@ exports.placesAutocomplete = async (req, res) => {
     const body = { input, includedRegionCodes: REGION_CODES };
     if (req.query.sessionToken) body.sessionToken = String(req.query.sessionToken);
 
-    const gRes = await fetch(`${PLACES_BASE}/places:autocomplete`, {
+    const gRes = await trackedFetch('places.autocomplete', `${PLACES_BASE}/places:autocomplete`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -48,7 +50,7 @@ exports.placesAutocomplete = async (req, res) => {
           'suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat',
       },
       body: JSON.stringify(body),
-    });
+    }, { req });
 
     if (!gRes.ok) {
       const detail = await gRes.text();
@@ -89,12 +91,12 @@ exports.placeDetails = async (req, res) => {
     const url = new URL(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}`);
     if (req.query.sessionToken) url.searchParams.set('sessionToken', String(req.query.sessionToken));
 
-    const gRes = await fetch(url, {
+    const gRes = await trackedFetch('places.details', url, {
       headers: {
         'X-Goog-Api-Key': key,
         'X-Goog-FieldMask': 'id,displayName,formattedAddress,location',
       },
-    });
+    }, { req });
 
     if (!gRes.ok) {
       const detail = await gRes.text();
@@ -164,12 +166,12 @@ function googleShortName(results) {
 
 // Google Geocoding API reverse lookup. Returns a formatted address, or null when
 // the API is not enabled / has no match (so we can fall back to another provider).
-async function googleReverse(lat, lng, key) {
+async function googleReverse(lat, lng, key, req) {
   const url = new URL(GEOCODE_BASE);
   url.searchParams.set('latlng', `${lat},${lng}`);
   url.searchParams.set('region', 'lk');
   url.searchParams.set('key', key);
-  const gRes = await fetch(url);
+  const gRes = await trackedFetch('geocode.reverse', url, undefined, { req });
   if (!gRes.ok) return null;
   const json = await gRes.json();
   if (json.status !== 'OK') {
@@ -249,7 +251,7 @@ exports.reverseGeocode = async (req, res) => {
 
   try {
     let hit = null;
-    try { hit = await googleReverse(lat, lng, key); } catch (e) { console.warn('[places] google reverse error:', e.message); }
+    try { hit = await googleReverse(lat, lng, key, req); } catch (e) { console.warn('[places] google reverse error:', e.message); }
     if (!hit) {
       try { hit = await osmReverse(lat, lng); } catch (e) { console.warn('[places] osm reverse error:', e.message); }
     }

@@ -6,6 +6,8 @@
 // calls this ONCE when the user confirms their location — never on every pin drag —
 // to keep paid API usage minimal.
 
+const { trackedFetch } = require('../utils/googleApiUsage');
+
 const ROUTES_API = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 const FIELD_MASK = 'routes.polyline.encodedPolyline,routes.distanceMeters,routes.duration';
 
@@ -35,11 +37,11 @@ exports.getWalkPath = async (req, res) => {
   };
 
   try {
-    const gRes = await fetch(ROUTES_API, {
+    const gRes = await trackedFetch('routes.walk', ROUTES_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': FIELD_MASK },
       body: JSON.stringify(body),
-    });
+    }, { req });
     if (!gRes.ok) {
       const detail = await gRes.text();
       console.error(`[walk] Routes API ${gRes.status}: ${detail.slice(0, 300)}`);

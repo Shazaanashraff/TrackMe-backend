@@ -295,6 +295,7 @@ if (require.main === module) {
     server.close(async () => {
       console.log('HTTP server closed.');
       try {
+        await require('./utils/googleApiUsage').flush();
         await mongoose.connection.close(false);
         console.log('MongoDB connection closed.');
         process.exit(0);
