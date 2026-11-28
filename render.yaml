@@ -34,8 +34,8 @@ services:
 # 3. Select branch: main
 # 4. Deployment plan: Free
 # 5. Environment variables (Dashboard > Environment): see backend/.env.example for
-#    the full list. Never set ENABLE_DEV_OTP_ECHO. Shorten ACCESS_TOKEN_EXPIRES_IN
-#    from the 7d dev value.
+#    the full list. Never set ENABLE_DEV_OTP_ECHO. Keep ACCESS_TOKEN_EXPIRES_IN
+#    short (15m). JWT_EXPIRES_IN is no longer read.
 
 # Free-tier cold start: the service sleeps after ~15 min idle and takes 50s+ to
 # wake. A keep-alive ping (e.g. UptimeRobot hitting /health every 5 min) keeps it
