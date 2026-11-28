@@ -6,6 +6,7 @@
 // Requires the Routes API to be enabled on the Google project.
 
 const Route = require('../models/Route');
+const { trackedFetch, recordCacheHit } = require('../utils/googleApiUsage');
 // canViewCustomRoute is required lazily below: utils/customRoute imports this file.
 
 const ROUTES_API = 'https://routes.googleapis.com/directions/v2:computeRoutes';
@@ -43,7 +44,7 @@ const baseNum = (s) => normLine(s).split('#')[0];
 // Ask Google TRANSIT for the vehicles that serve origin->destination, and return each
 // vehicle leg's { line, polyline }. This is the REAL vehicle geometry (not driving directions
 // between town centres), so a route drawn from it follows the actual service.
-async function transitVehicleLegs(from, to, key) {
+async function transitVehicleLegs(from, to, key, ctx) {
   const bodyFor = (extra) => ({
     origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
     destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
@@ -57,7 +58,7 @@ async function transitVehicleLegs(from, to, key) {
 
   const fetchVariant = async (body) => {
     try {
-      const gRes = await fetch(ROUTES_API, {
+      const gRes = await trackedFetch('routes.path', ROUTES_API, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -66,7 +67,7 @@ async function transitVehicleLegs(from, to, key) {
             'routes.legs.steps.transitDetails.transitLine.nameShort,routes.legs.steps.transitDetails.transitLine.name,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.travelMode',
         },
         body: JSON.stringify(body),
-      });
+      }, ctx);
       if (!gRes.ok) {
         console.error(`[route-path] transit ${gRes.status}: ${(await gRes.text()).slice(0, 200)}`);
         return [];
@@ -106,6 +107,7 @@ exports.getRoutePath = async (req, res) => {
 
   if (pathCache.has(routeId)) {
     const c = pathCache.get(routeId);
+    recordCacheHit('routes.path', { req, note: 'memory' });
     return res.status(200).json({ success: true, data: { coords: c.coords, coordsReturn: c.coordsReturn || [], cached: true } });
   }
 
@@ -125,6 +127,7 @@ exports.getRoutePath = async (req, res) => {
       }
       const coords = route.pathPolyline ? decodePolyline(route.pathPolyline) : [];
       const coordsReturn = route.pathPolylineReturn ? decodePolyline(route.pathPolylineReturn) : [];
+      recordCacheHit('routes.path', { req, note: 'recorded' });
       return res.status(200).json({
         success: true,
         data: { coords, coordsReturn, cached: false, matched: coords.length > 0, source: 'recorded' }
@@ -143,6 +146,7 @@ exports.getRoutePath = async (req, res) => {
       const coords = decodePolyline(route.pathPolyline);
       const coordsReturn = route.pathPolylineReturn ? decodePolyline(route.pathPolylineReturn) : [];
       pathCache.set(routeId, { coords, coordsReturn, at: Date.now() });
+      recordCacheHit('routes.path', { req, note: 'stored' });
       return res.status(200).json({ success: true, data: { coords, coordsReturn, cached: true, matched: true, source: 'stored' } });
     }
 
@@ -155,7 +159,7 @@ exports.getRoutePath = async (req, res) => {
     const to = stops[stops.length - 1];
     const want = baseNum(routeId);
 
-    const legs = await transitVehicleLegs(from, to, key);
+    const legs = await transitVehicleLegs(from, to, key, { req, note: routeId });
     // Prefer an exact line match; fall back to a base-number match (ignoring suffixes).
     let hit = legs.find((l) => normLine(l.line) === normLine(routeId));
     if (!hit) hit = legs.find((l) => baseNum(l.line) === want);

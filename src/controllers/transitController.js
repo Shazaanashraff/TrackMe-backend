@@ -5,6 +5,8 @@
 // SECURITY: uses the server-side GOOGLE_PLACES_KEY (never sent to the client).
 // Requires the Routes API enabled on the Google project.
 
+const { trackedFetch } = require('../utils/googleApiUsage');
+
 const ROUTES_API = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 
 const FIELD_MASK = [
@@ -276,11 +278,11 @@ exports.planTransit = async (req, res) => {
 
   const fetchVariant = async (body) => {
     try {
-      const gRes = await fetch(ROUTES_API, {
+      const gRes = await trackedFetch('routes.transit', ROUTES_API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': FIELD_MASK },
         body: JSON.stringify(body),
-      });
+      }, { req });
       if (!gRes.ok) {
         const detail = await gRes.text();
         console.error(`[transit] Routes API ${gRes.status}: ${detail.slice(0, 300)}`);

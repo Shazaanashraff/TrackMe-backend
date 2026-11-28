@@ -65,4 +65,8 @@ const apiLimiter = rateLimit({
   message: { success: false, message: 'Too many requests. Please wait before trying again.' }
 });
 
-module.exports = { authLimiter, apiLimiter };
+// Same identity the API limiter counts a request against, as a label: used to tell
+// callers apart in the Google-usage "recent calls" list (utils/googleApiUsage.js).
+const callerKey = (req) => accountKey(req) || ipKey(req);
+
+module.exports = { authLimiter, apiLimiter, callerKey };

@@ -369,23 +369,34 @@ async function canViewCustomRoute(user, route) {
   }
   if (user.role === 'user') {
     if (route.status !== 'ACTIVE') return false;
-    const driverIds = (await Vehicle.find(vehiclesOnRoute(route.routeId)).distinct('driverId')).filter(Boolean);
-    if (driverIds.length === 0) return false;
-    const profileIds = await RiderProfile.find({ accountId: user._id }).distinct('_id');
-    if (profileIds.length === 0) return false;
-    return Boolean(await DriverEnrollment.exists({
-      studentId: { $in: profileIds },
-      driverId: { $in: driverIds },
-      status: 'ACTIVE'
-    }));
+    return isEnrolledPassengerOfRoute(user, route);
   }
   return false;
+}
+
+// A rider with an ACTIVE enrolment with a driver who runs this route, whatever the
+// route's status. Once the manager approves a custom route, canViewCustomRoute lets the
+// rider see the route path as well; before that (a trial run) this only lets them see
+// the route record and its vehicle on the live map, never the path or stops.
+async function isEnrolledPassengerOfRoute(user, route) {
+  if (!user || !route || user.role !== 'user') return false;
+  // The route may be a vehicle's pickup route or its drop route.
+  const driverIds = (await Vehicle.find(vehiclesOnRoute(route.routeId)).distinct('driverId')).filter(Boolean);
+  if (driverIds.length === 0) return false;
+  const profileIds = await RiderProfile.find({ accountId: user._id }).distinct('_id');
+  if (profileIds.length === 0) return false;
+  return Boolean(await DriverEnrollment.exists({
+    studentId: { $in: profileIds },
+    driverId: { $in: driverIds },
+    status: 'ACTIVE'
+  }));
 }
 
 module.exports = {
   requiredRuns,
   minPoints,
   minMeters,
+  isEnrolledPassengerOfRoute,
   createProvisionalRoute,
   generateCustomRouteId,
   sanitizeRunInput,

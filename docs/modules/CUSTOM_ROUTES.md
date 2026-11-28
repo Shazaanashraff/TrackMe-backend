@@ -61,6 +61,7 @@ records its own rides, gets its own line and stops, and is reviewed and confirme
 | `POST` | `/api/manager/custom-routes/:routeId/rerecord` | `protect` + `requireManager` | `…reRecord` | `ACTIVE → RECORDING`; discards old rides; live line stays. |
 | `POST` | `/api/manager/vehicle-accounts` | `protect` + `requireManager` | `managerController.createManagerVehicle` | `routeMode: 'CUSTOM'` (no `routeId`) provisions the route. Later vehicles become a request. |
 | `PATCH` | `/api/super-admin/vehicle-requests/:id/review` | `protect` + `requireSuperAdmin` | `superAdminController.reviewVehicleRequest` | Approving a `routeMode: 'CUSTOM'` request creates the route then. |
+| `GET` | `/api/super-admin/custom-routes/:routeId/integrity` | `protect` + `requireSuperAdmin` | `superAdminDiagnosticsController.getCustomRouteIntegrity` | Were the journeys saved properly? Per ride: points saved, fix-interval gaps, GPS jumps, accuracy, stops vs the driven line, matched line vs raw track; plus the route's final line. Flags only — read-only. Same analysis as `node scripts/inspect-custom-route.js <ROUTE-ID>` (`utils/journeyIntegrity.js`). |
 | `GET` | `/api/routes/:routeId`, `/api/vehicle/routes/:routeId/path`, `/api/vehicle/route/:routeId` | `optionalAuth` | route / geometry / vehicle controllers | A custom route answers only to people it belongs to (§6); everyone else gets 404 / an empty list. |
 
 ## 3. Key files (one job each)
@@ -176,6 +177,16 @@ line, ordered along it.
   (as its pickup **or** drop route — `vehiclesOnRoute`);
   a rider only when the route is `ACTIVE` **and** they have an `ACTIVE` `DriverEnrollment` with a driver whose
   vehicle runs it. Used by `getRouteById`, `getRoutePath`, `getVehiclesByRoute`.
+- **Trial runs (issue #61).** `isEnrolledPassengerOfRoute(user, route)` is the same enrolment check
+  without the `ACTIVE` status requirement. A rider enrolled with a driver on a route that is still
+  `RECORDING` / `PENDING_REVIEW` (a trial run) then gets:
+  - `GET /api/routes/:routeId` -> **200** with the route record, `trial: true`, `stops: []`, `stopsCount: 0`,
+    empty `pathPolyline` / `pathPolylineReturn`, and no `recording` block (the candidate line and stops are never
+    shown before approval). This lets the shuttle open and its vehicle show on the live map.
+  - `GET /api/vehicle/route/:routeId` -> the vehicle(s) on the route (the vehicle is visible; the route line is not).
+  - `GET /api/vehicle/routes/:routeId/path` -> still **404** until the manager confirms.
+  A rider with no enrolment on the route, and every other caller, still gets 404 / an empty list. Once the
+  route is `ACTIVE` the rider gets the full route, path and stops as before.
 - `listableRouteFilter()` (`origin: { $ne: 'RECORDED' }`) keeps custom routes out of `GET /api/routes`,
   `/paginated`, `/api/vehicle/routes`, `/stops`, `/plan` and the stats — **at every status**.
 - `getRoutePath` never puts a custom route in `pathCache` (served with no access check) and never calls the
@@ -242,6 +253,8 @@ line, ordered along it.
 | Unit | `tests/unit/migrate-custom-route-status.test.js` | legacy status mapping |
 | Unit | `tests/unit/route-legs.test.js` | which journey a trip runs: only one, start of the journey, time of day (Colombo), loop fallback; journey start from line or stops |
 | Integration | `tests/integration/custom-routes-pickup-drop.test.js` | driver creates a journey (201, linked both ways), 409 `ROUTE_EXISTS`, double tap makes one route, 403 `NOT_ALLOWED`, 400/401/403 callers; rides go to the named journey only; no `routeId` = pickup; `WRONG_DIRECTION` both ways with the suggested route; `NOT_SAME_ROUTE` still; another vehicle's routeId 404; `current` shows both journeys + `canCreate`; each journey builds its own line and stops; each confirms alone; manager list/detail carry direction, pair and vehicle; another manager 404; drop route visible to its driver and an enrolled rider only, never public; live trip journey choice; drop trips use drop-off places |
+| Unit | `tests/unit/journey-integrity.test.js` | integrity flags: gaps, jumps, out-of-order, no timestamps, invalid coords, poor accuracy (info), stop off track, no matched line, match length, duration mismatch, empty ride; route line + stop order |
+| Integration | `tests/integration/super-admin-diagnostics.test.js` | integrity endpoint: 401/403, 404 unknown/non-recorded, per-ride report + gap flagged on real documents |
 | Integration | `tests/integration/custom-routes.test.js` | provisioning (immediate + approval + rejection), driver endpoints, quality gate, idempotency, pending-match retry, build-once on concurrent last rides, `RUNS_DISAGREE`, confirm/record-more/re-record state machine, ownership 404s, assignability, every visibility rule |
 
 ## 11. Change protocol

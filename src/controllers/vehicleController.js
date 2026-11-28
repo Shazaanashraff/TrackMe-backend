@@ -5,7 +5,7 @@ const ManagerAuditLog = require('../models/ManagerAuditLog');
 const { nearestStop, segmentDistanceKm } = require('../utils/geo');
 const { formatPlate, PLATE_FORMAT_MESSAGE } = require('../utils/numberPlate');
 const { plateConflict } = require('../utils/vehiclePlateGuard');
-const { canViewCustomRoute } = require('../utils/customRoute');
+const { canViewCustomRoute, isEnrolledPassengerOfRoute } = require('../utils/customRoute');
 
 const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
 
@@ -117,8 +117,10 @@ exports.getVehiclesByRoute = async (req, res, next) => {
     });
 
     // A driver-recorded custom route: its vehicle and driver are only visible to the
-    // people the route belongs to; anyone else sees an empty route.
-    if (route && route.origin === 'RECORDED' && !(await canViewCustomRoute(req.user, route))) {
+    // people the route belongs to, plus riders enrolled with its driver (so a trial-run
+    // shuttle still shows on their map); anyone else sees an empty route.
+    if (route && route.origin === 'RECORDED' && !(await canViewCustomRoute(req.user, route))
+      && !(await isEnrolledPassengerOfRoute(req.user, route))) {
       return res.status(200).json({ success: true, count: 0, data: [] });
     }
 
