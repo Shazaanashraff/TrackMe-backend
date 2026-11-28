@@ -33,6 +33,20 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Docs updated:** `modules/ETA_TRANSIT.md` (written), `modules/CUSTOM_ROUTES.md` (endpoint + tests), TESTING_GUIDE rows, `.env.example` (`GOOGLE_API_LOG`, `GOOGLE_API_RATES`), `scripts/seed-sandbox.js` wipes the new collection.
 - **Migration:** none (collection is created on first write).
 - **Follow-ups / known issues:** Maps JavaScript map loads (web builds) are not visible server-side — use Cloud Console metrics. Cost rates are estimates. Pre-existing failures seen while regression-testing, not caused by this change: `places-proxy` "derives a precise name" (expects "Pathanwatta Road", gets "Pathanwatta Road, Atalgoda"), `route-path` single-stop, and `custom-routes` (expects 5 required rides, gets 3 — another session's uncommitted change). user-app `ManageProfilesScreen` mints a new Places session token each render (not fixed).
+## 2026-11-28: Trial-run custom routes visible to enrolled riders (user-app #61)
+- **Branch:** issue/61-trial-route-enrolled-access
+- **Modules touched:** custom-routes ([CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md))
+- **What changed:**
+  - `isEnrolledPassengerOfRoute()` added to `utils/customRoute.js`: the enrolment check without the `ACTIVE` route status. `canViewCustomRoute` for riders calls it after its `ACTIVE` check, so approved-route behaviour is unchanged.
+  - `GET /api/routes/:routeId`: an enrolled rider on a trial run (`RECORDING` / `PENDING_REVIEW`) gets 200 with `trial: true`, and the route with its stops, path and recording data removed. Everyone else still gets 404.
+  - `GET /api/vehicle/route/:routeId`: an enrolled rider sees the vehicle on a trial-run route (previously an empty list).
+  - Path endpoint unchanged: still 404 for a trial run.
+- **Why:** user-app issue #61. An enrolled rider's trial-run shuttle asked for the key again, because the route fetch returned 404 and the app treated that as not enrolled.
+- **Contract impact:** `GET /api/routes/:routeId` returns 200 with `trial: true` for enrolled riders on trial runs (new `trial` flag, stops empty). Consumer: user-app `RouteDetailScreen` / `useRouteQuery`. [CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md) §6 updated.
+- **Tests:** `tests/integration/custom-routes.test.js` (trial record with no stops/line/recording; vehicle visible to an enrolled rider only; non-enrolled 404 on a trial run; the "hides the line until confirmed" case updated); `tests/integration/ws/custom-route-end-to-end.test.js` (step 3 expects the trial record instead of 404).
+- **Docs updated:** [CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md), [TESTING_GUIDE.md](TESTING_GUIDE.md) visibility row. The user-app docs are updated in the user-app PR.
+- **Migration:** none.
+- **Follow-ups / known issues:** the full integration suite has 27 failures on a clean `origin/main` as well, all from missing local env (`QR_JWT_SECRET`, `DRIVER_ENROLLMENT_KEY_SECRET`, Google/Resend keys) and a few avatar/password expectations. They are not caused by this change.
 
 ## 2026-11-04: Custom routes - named stops, "driver has arrived" alert, matcher radius fix
 - **Branch:** main
