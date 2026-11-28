@@ -45,7 +45,9 @@ const generateCustomRouteId = (managerId) =>
  * recorded. Satisfies the Route required fields with placeholders that are replaced
  * when the manager confirms. Retries on a routeId collision.
  */
-async function createProvisionalRoute({ managerId, serviceType = 'PUBLIC' }) {
+async function createProvisionalRoute({
+  managerId, serviceType = 'PUBLIC', direction = 'PICKUP', pairedRouteId = ''
+}) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await Route.create({
@@ -58,6 +60,8 @@ async function createProvisionalRoute({ managerId, serviceType = 'PUBLIC' }) {
         serviceType,
         origin: 'RECORDED',
         status: 'RECORDING',
+        direction,
+        pairedRouteId,
         managerId,
         createdBy: managerId,
         recording: { requiredRuns: requiredRuns(), acceptedRuns: 0 }
@@ -105,30 +109,52 @@ const signature = (points) =>
     .update(points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join(';'))
     .digest('hex');
 
-/**
- * Decide whether a ride may count, before any matching work is spent on it.
- * Returns '' when it is fine, otherwise a rejectReason.
- */
-async function checkRunQuality(routeId, points) {
-  if (points.length < minPoints()) return 'TOO_FEW_POINTS';
-  if (lengthMeters(points) < minMeters()) return 'TOO_SHORT';
-
-  const accepted = await RouteRecordingRun.find({ routeId, status: { $in: ['ACCEPTED', 'PENDING_MATCH'] } })
+// The first counted ride of a route, used as the reference for where its rides start and end.
+async function referenceRide(routeId) {
+  if (!routeId) return null;
+  const runs = await RouteRecordingRun.find({ routeId, status: { $in: ['ACCEPTED', 'PENDING_MATCH'] } })
     .select('points.lat points.lng runNumber createdAt')
     .sort({ createdAt: 1 })
     .lean();
+  return { runs, reference: runs.find((r) => r.points?.length) || null };
+}
+
+const endsOf = (points) => ({ start: points[0], end: points[points.length - 1] });
+const near = (a, b) => meters(a, b) <= SAME_ROUTE_TOLERANCE_M;
+// Does this ride start and end where `ref` does?
+const sameWay = (ride, ref) => near(ride.start, ref.start) && near(ride.end, ref.end);
+// Does this ride start where `ref` ends and end where it starts (the other journey)?
+const otherWay = (ride, ref) => near(ride.start, ref.end) && near(ride.end, ref.start);
+
+/**
+ * Decide whether a ride may count, before any matching work is spent on it.
+ * Returns '' when it is fine, otherwise a rejectReason.
+ *
+ * `pairedRouteId` is the vehicle's other journey (pickup <-> drop). A ride that runs
+ * the way the other journey does is `WRONG_DIRECTION`, so a drop ride recorded on the
+ * pickup route is never mixed into the pickup line and stops.
+ */
+async function checkRunQuality(routeId, points, { pairedRouteId = '' } = {}) {
+  if (points.length < minPoints()) return 'TOO_FEW_POINTS';
+  if (lengthMeters(points) < minMeters()) return 'TOO_SHORT';
+
+  const { runs: accepted, reference } = await referenceRide(routeId);
 
   const sig = signature(points);
   if (accepted.some((r) => r.points?.length && signature(r.points) === sig)) return 'DUPLICATE';
 
-  const reference = accepted.find((r) => r.points?.length);
-  if (reference) {
-    const rs = reference.points[0];
-    const re = reference.points[reference.points.length - 1];
-    const startsOk = meters(points[0], rs) <= SAME_ROUTE_TOLERANCE_M;
-    const endsOk = meters(points[points.length - 1], re) <= SAME_ROUTE_TOLERANCE_M;
-    if (!startsOk || !endsOk) return 'NOT_SAME_ROUTE';
-  }
+  const ride = endsOf(points);
+  const own = reference ? endsOf(reference.points) : null;
+  // A ride that agrees with this route's own rides is fine, whatever the other journey does
+  // (a loop that starts and ends at the school would otherwise look like both).
+  if (own && sameWay(ride, own)) return '';
+
+  const paired = pairedRouteId ? (await referenceRide(pairedRouteId)).reference : null;
+  if (paired && sameWay(ride, endsOf(paired.points))) return 'WRONG_DIRECTION';
+  // No ride on the other journey yet: a ride that runs this route backwards is still the
+  // other journey (school -> homes on a homes -> school route).
+  if (own && otherWay(ride, own)) return 'WRONG_DIRECTION';
+  if (own) return 'NOT_SAME_ROUTE';
   return '';
 }
 
@@ -265,6 +291,69 @@ const invalidatePathCache = (routeId) => {
   stopArrivals.invalidateRoute(String(routeId));
 };
 
+// Vehicles running a route, as their pickup route or their drop route.
+const vehiclesOnRoute = (routeId) => ({
+  isDeleted: false,
+  $or: [{ routeId }, { dropRouteId: routeId }]
+});
+
+/**
+ * May the driver of this vehicle create its custom routes? Yes when the manager set the
+ * vehicle up for custom routes, or (vehicles set up before the flag existed) when the
+ * vehicle already runs a custom route.
+ */
+async function customRoutesAllowed(vehicle) {
+  if (!vehicle || !vehicle.managerId) return false;
+  if (vehicle.customRouteEnabled) return true;
+  if (!vehicle.routeId) return false;
+  return Boolean(await Route.exists({ routeId: vehicle.routeId, origin: 'RECORDED', isDeleted: false }));
+}
+
+const LEG_FIELD = { PICKUP: 'routeId', DROP: 'dropRouteId' };
+
+/**
+ * Create the vehicle's PICKUP or DROP custom route for its driver and link it to the other
+ * journey. Safe against a double tap: only one request can fill the vehicle's empty slot,
+ * the loser's route is removed and the winner's returned.
+ * Returns { route, created } or { error: 'NOT_ALLOWED' | 'ROUTE_EXISTS' }.
+ */
+async function createVehicleLeg(vehicle, direction) {
+  const field = LEG_FIELD[direction];
+  if (!field) throw new Error(`Unknown direction ${direction}`);
+  if (!(await customRoutesAllowed(vehicle))) return { error: 'NOT_ALLOWED' };
+  if (vehicle[field]) return { error: 'ROUTE_EXISTS' };
+
+  const otherField = field === 'routeId' ? 'dropRouteId' : 'routeId';
+  const otherId = vehicle[otherField] || '';
+  const other = otherId
+    ? await Route.findOne({ routeId: otherId, origin: 'RECORDED', isDeleted: false }).select('routeId serviceType')
+    : null;
+
+  const route = await createProvisionalRoute({
+    managerId: vehicle.managerId,
+    serviceType: other?.serviceType || vehicle.serviceType || 'PUBLIC',
+    direction,
+    pairedRouteId: other ? other.routeId : ''
+  });
+
+  const claimed = await Vehicle.findOneAndUpdate(
+    { _id: vehicle._id, isDeleted: false, $or: [{ [field]: '' }, { [field]: null }, { [field]: { $exists: false } }] },
+    { $set: { [field]: route.routeId, customRouteEnabled: true } },
+    { new: true }
+  );
+  if (!claimed) {
+    await Route.deleteOne({ _id: route._id });
+    const fresh = await Vehicle.findById(vehicle._id).select(field);
+    const existing = fresh?.[field]
+      ? await Route.findOne({ routeId: fresh[field], origin: 'RECORDED', isDeleted: false })
+      : null;
+    return existing ? { route: existing, created: false } : { error: 'ROUTE_EXISTS' };
+  }
+
+  if (other) await Route.updateOne({ routeId: other.routeId }, { $set: { pairedRouteId: route.routeId } });
+  return { route, created: true };
+}
+
 /**
  * Who may read a custom (RECORDED) route: its owning manager, a super-admin, the
  * driver of a vehicle on it, and - once it is ACTIVE - a rider with an active
@@ -276,7 +365,7 @@ async function canViewCustomRoute(user, route) {
   if (user.role === 'super-admin') return true;
   if (user.role === 'admin') return String(route.managerId || '') === String(user._id);
   if (user.role === 'driver') {
-    return Boolean(await Vehicle.exists({ driverId: user._id, routeId: route.routeId, isDeleted: false }));
+    return Boolean(await Vehicle.exists({ driverId: user._id, ...vehiclesOnRoute(route.routeId) }));
   }
   if (user.role === 'user') {
     if (route.status !== 'ACTIVE') return false;
@@ -291,7 +380,8 @@ async function canViewCustomRoute(user, route) {
 // the route record and its vehicle on the live map, never the path or stops.
 async function isEnrolledPassengerOfRoute(user, route) {
   if (!user || !route || user.role !== 'user') return false;
-  const driverIds = (await Vehicle.find({ routeId: route.routeId, isDeleted: false }).distinct('driverId')).filter(Boolean);
+  // The route may be a vehicle's pickup route or its drop route.
+  const driverIds = (await Vehicle.find(vehiclesOnRoute(route.routeId)).distinct('driverId')).filter(Boolean);
   if (driverIds.length === 0) return false;
   const profileIds = await RiderProfile.find({ accountId: user._id }).distinct('_id');
   if (profileIds.length === 0) return false;
@@ -316,5 +406,8 @@ module.exports = {
   refreshRouteProgress,
   buildRouteFromRuns,
   invalidatePathCache,
-  canViewCustomRoute
+  canViewCustomRoute,
+  vehiclesOnRoute,
+  customRoutesAllowed,
+  createVehicleLeg
 };

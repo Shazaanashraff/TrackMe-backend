@@ -292,6 +292,10 @@ exports.updateManagerVehicle = async (req, res, next) => {
       maintenanceStatus: vehicle.maintenanceStatus
     };
 
+    // A vehicle moved to another route leaves its drop journey behind with the old one.
+    if (updateData.routeId && updateData.routeId !== vehicle.routeId && vehicle.dropRouteId) {
+      updateData.dropRouteId = '';
+    }
     Object.assign(vehicle, updateData);
     await vehicle.save();
 
@@ -629,6 +633,8 @@ exports.createManagerVehicle = async (req, res, next) => {
         numberPlate: normalizedNumberPlate,
         registrationNumber: normalizedReg,
         routeId: vehicleRouteId,
+        // The driver can then add the drop route (and recreate a pickup route) themselves.
+        customRouteEnabled: Boolean(provisionalRoute),
         vehicleType: vehicleType || 'AC',
         serviceType: normalizedServiceType,
         organization: org.organizationId,

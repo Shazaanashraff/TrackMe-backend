@@ -8,9 +8,10 @@
 // Scope: ACTIVE custom (RECORDED) routes only. A route still being recorded has no
 // confirmed stops, and the long-standing system routes are not part of this feature.
 //
-// Which parent a stop belongs to: a rider's pickup place (chosen on the enrolment, else
-// the rider's default pickup place) is matched to the NEAREST stop within
-// PICKUP_MATCH_METERS. A rider with no pickup place still sees the stops and the
+// Which parent a stop belongs to: on a pickup trip, a rider's pickup place (chosen on the
+// enrolment, else the rider's default pickup place); on a DROP trip (a vehicle's drop
+// route), the drop-off place the same way, falling back to the pickup place. That place
+// is matched to the NEAREST stop within PICKUP_MATCH_METERS. A rider with no pickup place still sees the stops and the
 // "waiting" banner for any stop, but is not pushed for one.
 
 const Route = require('../models/Route');
@@ -76,21 +77,26 @@ function invalidateRoute(routeId) {
   stopCache.delete(routeId);
 }
 
-/** Every active rider on this driver with a pickup position, one query set per trip. */
-async function loadPickups(driverId) {
+/**
+ * Every active rider on this driver with a position for this trip, one query set per trip:
+ * the pickup place on a pickup trip, the drop-off place (else the pickup place) on a drop trip.
+ */
+async function loadPickups(driverId, direction = 'PICKUP') {
   const enrollments = await DriverEnrollment.find({ driverId, status: 'ACTIVE' })
-    .select('studentId pickupPlaceId')
+    .select('studentId pickupPlaceId dropoffPlaceId')
     .lean();
   if (enrollments.length === 0) return [];
 
   const riders = await RiderProfile.find({ _id: { $in: enrollments.map((e) => e.studentId) }, isActive: { $ne: false } })
-    .select('accountId fullName defaultPickupPlaceId')
+    .select('accountId fullName defaultPickupPlaceId defaultDropoffPlaceId')
     .lean();
   const riderById = new Map(riders.map((r) => [String(r._id), r]));
 
   const placeIdFor = (enrollment) => {
     const rider = riderById.get(String(enrollment.studentId));
-    return enrollment.pickupPlaceId || rider?.defaultPickupPlaceId || null;
+    const pickup = enrollment.pickupPlaceId || rider?.defaultPickupPlaceId || null;
+    if (direction !== 'DROP') return pickup;
+    return enrollment.dropoffPlaceId || rider?.defaultDropoffPlaceId || pickup;
   };
   const placeIds = [...new Set(enrollments.map(placeIdFor).filter(Boolean).map(String))];
   const places = placeIds.length
@@ -116,7 +122,9 @@ async function loadPickups(driverId) {
 
 function tripFor(session, now) {
   const existing = trips.get(session.vehicleId);
-  if (existing && existing.state.sessionId === session.sessionId) {
+  // Same shift on the same journey. A switch between pickup and drop starts afresh: other
+  // stops, other riders' places.
+  if (existing && existing.state.sessionId === session.sessionId && existing.routeId === session.routeId) {
     existing.seenAt = now;
     return existing;
   }
@@ -128,6 +136,8 @@ function tripFor(session, now) {
   const trip = {
     state: arrival.newTripState(session.sessionId),
     driverId: session.driverId,
+    routeId: session.routeId,
+    direction: session.direction || 'PICKUP',
     assignment: null,
     seenAt: now
   };
@@ -183,9 +193,9 @@ async function onArrived(io, session, trip, stop) {
   io.to(roomFor(session.vehicleId)).emit('vehicle:arrival', { ...eventBase, forYou: false });
 
   if (!trip.assignment) {
-    trip.assignment = loadPickups(trip.driverId).then(async (pickups) => {
+    trip.assignment = loadPickups(trip.driverId, trip.direction).then(async (pickups) => {
       const stops = await stopsFor(session.routeId);
-      return arrival.assignPickups(pickups, stops || []);
+      return arrival.assignPlaces(pickups, stops || []);
     });
   }
   const riders = (await trip.assignment).get(stop.order) || [];
@@ -212,7 +222,7 @@ async function onArrived(io, session, trip, stop) {
  * Process one driver fix. Safe to call on every ping; resolves quickly when the vehicle's
  * route has no confirmed custom stops.
  * @param {import('socket.io').Server} io
- * @param {{vehicleId,driverId,routeId,sessionId,vehicleName}} session
+ * @param {{vehicleId,driverId,routeId,direction?,sessionId,vehicleName}} session
  * @param {{lat:number,lng:number,speed?:number|null,accuracy?:number|null}} fix
  */
 async function handleFix(io, session, fix) {
@@ -267,4 +277,4 @@ function reset() {
   trips.clear();
 }
 
-module.exports = { handleFix, currentStop, endTrip, invalidateRoute, reset, stopsFor };
+module.exports = { handleFix, currentStop, endTrip, invalidateRoute, reset, stopsFor, loadPickups };

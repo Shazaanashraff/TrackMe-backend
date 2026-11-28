@@ -79,7 +79,9 @@ const driverSummary = (driver, organization, vehicle, includeContact = false) =>
         numberPlate: vehicle.numberPlate,
         vehicleType: vehicle.vehicleType,
         serviceType: vehicle.serviceType || null,
-        routeId: vehicle.routeId || null
+        routeId: vehicle.routeId || null,
+        // The afternoon journey of a custom-route vehicle (its own line and stops), or null.
+        dropRouteId: vehicle.dropRouteId || null
       }
     : null
 });

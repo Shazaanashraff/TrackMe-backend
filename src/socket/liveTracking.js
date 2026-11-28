@@ -4,6 +4,8 @@ const Driver = require('../models/Driver');
 const DriverEnrollment = require('../models/DriverEnrollment');
 const RiderProfile = require('../models/RiderProfile');
 const VehicleLiveLocation = require('../models/VehicleLiveLocation');
+const Route = require('../models/Route');
+const { toLeg, chooseLeg } = require('../utils/routeLegs');
 const rateLimit = require('../utils/socketRateLimit');
 const liveVehicles = require('../utils/liveVehicles');
 const { dayTripId } = require('../utils/tripId');
@@ -85,6 +87,7 @@ function vehicleSummary(vehicle) {
     vehicleName: vehicle.vehicleName || '',
     numberPlate: vehicle.numberPlate || '',
     routeId: vehicle.routeId || '',
+    dropRouteId: vehicle.dropRouteId || '',
     serviceType: vehicle.serviceType || null
   };
 }
@@ -159,6 +162,46 @@ async function watchRefusal(socket, vehicle, riderId) {
   return fail('FORBIDDEN', 'Not allowed to watch this vehicle');
 }
 
+// A vehicle with both a PICKUP and a DROP custom route drives one of them per trip.
+// Returns both journeys as trip options (any status), or [] for every other vehicle.
+// A journey still being recorded is an option too: an afternoon trip while only the
+// pickup route is live must not be watched against the pickup stops. Such a journey has
+// no confirmed line (its start is unknown, so the time of day decides) and no ACTIVE
+// stops, so the arrival detector stays quiet on it.
+async function vehicleLegs(vehicle) {
+  if (!vehicle?.dropRouteId) return [];
+  const routes = await Route.find({
+    routeId: { $in: [vehicle.routeId, vehicle.dropRouteId].filter(Boolean) },
+    origin: 'RECORDED',
+    isDeleted: false
+  }).select('routeId direction status pathPolyline stops').lean();
+  return routes.map((route) => toLeg(route.status === 'ACTIVE' ? route : { ...route, pathPolyline: '', stops: [] }));
+}
+
+const DIRECTIONS = ['PICKUP', 'DROP'];
+
+/**
+ * Which route this trip runs. A vehicle with one journey runs `vehicle.routeId`, as
+ * always. With two journeys: the one the driver asked for, else the one an
+ * already-running shift is on (a reconnect), else a provisional guess by time of day
+ * that the first GPS fix settles (`legPending`).
+ */
+async function resolveTripLeg(vehicle, { direction, runningRouteId } = {}) {
+  const legs = await vehicleLegs(vehicle);
+  const fallback = { routeId: vehicle.routeId || '', direction: null, legs, legPending: false };
+  if (legs.length === 0) return fallback;
+
+  const asked = DIRECTIONS.includes(String(direction || '').toUpperCase())
+    ? legs.find((leg) => leg.direction === String(direction).toUpperCase())
+    : null;
+  const running = runningRouteId ? legs.find((leg) => leg.routeId === runningRouteId) : null;
+  const fixed = asked || running || (legs.length === 1 ? legs[0] : null);
+  if (fixed) return { routeId: fixed.routeId, direction: fixed.direction, legs, legPending: false };
+
+  const { leg } = chooseLeg(legs, null);
+  return { routeId: leg.routeId, direction: leg.direction, legs, legPending: true };
+}
+
 function registerLiveTracking(io, socket) {
   const emitStatus = async (vehicleId, live, reason) => {
     if (!live) stopArrivals.endTrip(io, vehicleId);
@@ -192,6 +235,7 @@ function registerLiveTracking(io, socket) {
       const vehicleId = vehicle.vehicleId;
       const startedAt = resolveStartedAt(data?.startedAt);
       const sessionId = crypto.randomUUID();
+      const trip = await resolveTripLeg(vehicle, { direction: data?.direction });
 
       // Cached so the per-fix path does no vehicle lookup at all — the previous
       // implementation read Vehicle and Route on every ping.
@@ -201,7 +245,10 @@ function registerLiveTracking(io, socket) {
         vehicleRef: vehicle._id,
         driverId: vehicle.driverId,
         managerId: vehicle.managerId || null,
-        routeId: vehicle.routeId || '',
+        routeId: trip.routeId,
+        direction: trip.direction,
+        legs: trip.legs,
+        legPending: trip.legPending,
         vehicleName: vehicle.vehicleName || '',
         numberPlate: vehicle.numberPlate || '',
         serviceType: vehicle.serviceType || null,
@@ -217,7 +264,7 @@ function registerLiveTracking(io, socket) {
             vehicleRef: vehicle._id,
             driverId: vehicle.driverId,
             managerId: vehicle.managerId || null,
-            routeId: vehicle.routeId || '',
+            routeId: trip.routeId,
             live: true,
             sessionId,
             tripId: dayTripId(vehicleId, startedAt),
@@ -238,7 +285,11 @@ function registerLiveTracking(io, socket) {
         success: true,
         data: {
           vehicleId,
-          routeId: vehicle.routeId || '',
+          routeId: trip.routeId,
+          // PICKUP / DROP for a vehicle with two journeys (null otherwise). `legPending`:
+          // a guess by time of day that the first GPS fix will confirm or change.
+          direction: trip.direction,
+          legPending: trip.legPending,
           vehicleName: vehicle.vehicleName || '',
           numberPlate: vehicle.numberPlate || '',
           sessionId,
@@ -281,14 +332,18 @@ function registerLiveTracking(io, socket) {
         // A reconnect mid-shift keeps the shift's session id, so the stops already
         // announced to parents on this trip are not announced a second time.
         const running = await VehicleLiveLocation.findOne({ vehicleId: vehicle.vehicleId, live: true })
-          .select('sessionId')
+          .select('sessionId routeId')
           .lean();
+        const trip = await resolveTripLeg(vehicle, { runningRouteId: running?.routeId });
         session = {
           vehicleId: vehicle.vehicleId,
           vehicleRef: vehicle._id,
           driverId: vehicle.driverId,
           managerId: vehicle.managerId || null,
-          routeId: vehicle.routeId || '',
+          routeId: trip.routeId,
+          direction: trip.direction,
+          legs: trip.legs,
+          legPending: trip.legPending,
           vehicleName: vehicle.vehicleName || '',
           numberPlate: vehicle.numberPlate || '',
           serviceType: vehicle.serviceType || null,
@@ -303,6 +358,18 @@ function registerLiveTracking(io, socket) {
       const { vehicleId } = session;
       liveVehicles.adopt(socket.id, vehicleId);
 
+      // Two live journeys and no choice yet: the first usable fix decides (the journey
+      // whose start the vehicle is at, else the time of day).
+      const fixAccuracy = Number(data?.accuracy);
+      if (session.legPending && !(Number.isFinite(fixAccuracy) && fixAccuracy > 60)) {
+        const { leg } = chooseLeg(session.legs, { lat, lng });
+        if (leg) {
+          session.routeId = leg.routeId;
+          session.direction = leg.direction;
+        }
+        session.legPending = false;
+      }
+
       const now = Date.now();
       const recordedAt = resolveRecordedAt(data?.timestamp, now);
       const receivedAt = new Date(now);
@@ -311,7 +378,8 @@ function registerLiveTracking(io, socket) {
         vehicleRef: session.vehicleRef,
         driverId: session.driverId,
         managerId: session.managerId,
-        routeId: data?.routeId || session.routeId || '',
+        // A vehicle with two journeys reports the one this trip runs, never the app's.
+        routeId: session.legs?.length ? session.routeId : (data?.routeId || session.routeId || ''),
         lat,
         lng,
         accuracy: Number.isFinite(Number(data?.accuracy)) ? Number(data.accuracy) : null,
@@ -367,6 +435,7 @@ function registerLiveTracking(io, socket) {
         timestamp: recordedAt.toISOString(),
         driverId: String(session.driverId || ''),
         sessionId: session.sessionId,
+        direction: session.direction || null,
         live: true
       });
 
@@ -383,6 +452,40 @@ function registerLiveTracking(io, socket) {
     } catch (error) {
       console.error('driver:location failed:', error);
       return callback?.(fail('SERVER_ERROR', 'Could not record location'));
+    }
+  });
+
+  // The driver switches this trip between the vehicle's PICKUP and DROP journeys (the
+  // automatic choice was wrong). Only for a trip this socket is running.
+  socket.on('driver:set-direction', async (data, callback) => {
+    try {
+      if (!rateLimit.check(socket.id, 'driver:set-direction')) {
+        return callback?.(fail('RATE_LIMITED', 'Slow down'));
+      }
+      if (socket.userRole !== 'driver') {
+        return callback?.(fail('FORBIDDEN_ROLE', 'Only a driver can change the trip'));
+      }
+      const session = socket.data.trackedVehicles?.get(data?.vehicleId);
+      if (!session) return callback?.(fail('NOT_TRACKING', 'Start the trip first'));
+
+      const direction = String(data?.direction || '').toUpperCase();
+      const leg = (session.legs || []).find((l) => l.direction === direction);
+      if (!leg) return callback?.(fail('INVALID_INPUT', 'This vehicle has no route for that trip'));
+
+      session.routeId = leg.routeId;
+      session.direction = leg.direction;
+      session.legPending = false;
+      await VehicleLiveLocation.updateOne({ vehicleId: session.vehicleId }, { $set: { routeId: leg.routeId } });
+      io.to(roomFor(session.vehicleId)).emit('vehicle:direction', {
+        vehicleId: session.vehicleId,
+        routeId: leg.routeId,
+        direction: leg.direction,
+        at: new Date().toISOString()
+      });
+      return callback?.({ success: true, data: { routeId: leg.routeId, direction: leg.direction } });
+    } catch (error) {
+      console.error('driver:set-direction failed:', error);
+      return callback?.(fail('SERVER_ERROR', 'Could not change the trip'));
     }
   });
 
@@ -505,6 +608,7 @@ function registerLiveTracking(io, socket) {
 
 module.exports = {
   registerLiveTracking,
+  resolveTripLeg,
   roomFor,
   validCoord,
   resolveRecordedAt,

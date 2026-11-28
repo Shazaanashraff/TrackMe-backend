@@ -46,6 +46,19 @@ const vehicleSchema = new mongoose.Schema({
     default: '',
     trim: true
   },
+  // Custom routes: `routeId` is the PICKUP route and this is the DROP route (the
+  // afternoon journey, recorded separately). '' until the driver creates it.
+  dropRouteId: {
+    type: String,
+    default: '',
+    trim: true
+  },
+  // Set when the manager sets the vehicle up for custom routes. Lets the driver
+  // create the vehicle's Pickup and Drop routes from the driver app.
+  customRouteEnabled: {
+    type: Boolean,
+    default: false
+  },
   // Null while the vehicle is unassigned. A vehicle added from the Vehicles
   // page starts that way; one created alongside a driver does not.
   driverId: {
@@ -123,6 +136,7 @@ vehicleSchema.pre('save', function derivePlateKey(next) {
 // Index for faster queries
 // Note: numberPlate already has a unique index from `unique: true` on the field.
 vehicleSchema.index({ routeId: 1, isDeleted: 1 });
+vehicleSchema.index({ dropRouteId: 1, isDeleted: 1 });
 vehicleSchema.index({ driverId: 1 });
 vehicleSchema.index({ managerId: 1 });
 vehicleSchema.index({ isActive: 1, maintenanceStatus: 1 });

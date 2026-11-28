@@ -23,14 +23,37 @@ The hard constraint: **a custom route is visible only to the people it belongs t
 its driver, super-admins, and riders enrolled with that driver once it is live) — it must never
 leak into public lists, search, planning, stats or the shared path cache.
 
+### Pickup and drop journeys
+
+A shuttle makes two different journeys a day: the morning **pickup** (homes -> school) and the
+afternoon **drop** (school -> homes). They often take different roads and stop in a different order,
+so **each journey is its own custom route**: `Vehicle.routeId` is the PICKUP route and
+`Vehicle.dropRouteId` the DROP route, linked both ways through `Route.pairedRouteId`. Each journey
+records its own rides, gets its own line and stops, and is reviewed and confirmed on its own.
+
+- **The driver creates a journey once** (`POST /api/driver/custom-routes`, `direction`), on a vehicle
+  the manager set up for custom routes (`Vehicle.customRouteEnabled`, set by `routeMode: 'CUSTOM'`;
+  a vehicle already on a custom route counts too). Either journey is optional.
+- **Both journeys record on the same days.** The driver taps Record on the Pickup card in the morning
+  and on the Drop card in the evening; the upload names the route (`routeId`). A plain trip uploads no run.
+- **A ride on the wrong journey is caught.** A ride that starts and ends where the vehicle's other
+  journey does (or runs this route backwards) is `REJECTED` with `WRONG_DIRECTION` and the route it
+  belongs to, so it is never mixed into this route's line and stops.
+- **Live trips pick the journey themselves.** When the vehicle has both journeys (live or still recording), the driver presses GO as usual; the
+  trip is the journey whose start the vehicle is at (500 m), else the time of day (before noon = pickup,
+  `LOCAL_TIME_ZONE`, default `Asia/Colombo`). The driver can switch it (`driver:set-direction`).
+- **Arrival alerts follow the journey:** a pickup trip matches riders by pickup place, a drop trip by
+  drop-off place (falling back to the pickup place).
+
 ## 2. API surface
 
 | Method | Path | Auth | Controller fn | Notes |
 |---|---|---|---|---|
-| `GET` | `/api/driver/custom-routes/current` | `protect` + `requireDriver` | `customRouteController.getCurrent` | `data: null` for a driver not on a custom route. Retries rides stuck `PENDING_MATCH`. |
-| `POST` | `/api/driver/custom-routes/runs` | `protect` + `requireDriver` | `customRouteController.submitRun` | Idempotent on `clientRunId`. 201 new / 200 repeat. 409 `NOT_RECORDING`. Quality rejections are a **200/201 with `run.status: REJECTED`**, not an HTTP error. |
-| `DELETE` | `/api/driver/custom-routes/runs/:runId` | `protect` + `requireDriver` | `customRouteController.discardRun` | Only the driver's own run, only while `RECORDING`. Renumbers the rest. |
-| `GET` | `/api/manager/custom-routes?status=` | `protect` + `requireManager` | `managerCustomRoutesController.listCustomRoutes` | Own routes only; no geometry. |
+| `GET` | `/api/driver/custom-routes/current` | `protect` + `requireDriver` | `customRouteController.getCurrent` | `data: null` for a driver with no custom route who cannot create one. Top-level fields = the pickup route (else the drop route), as before; `legs: { pickup, drop }` holds both journeys' progress and runs; `canCreate: { pickup, drop }`. Retries rides stuck `PENDING_MATCH`. |
+| `POST` | `/api/driver/custom-routes` | `protect` + `requireDriver` | `customRouteController.createLeg` | Body `{ direction: 'PICKUP' \| 'DROP' }`. Creates that journey's route for the driver's vehicle and links it to the other. 201 / 200 (a parallel tap already created it) / 400 bad direction / 403 `NOT_ALLOWED` (vehicle not set up for custom routes) / 409 `ROUTE_EXISTS` / 404 no vehicle. Audit `CUSTOM_ROUTE_CREATED_BY_DRIVER`. |
+| `POST` | `/api/driver/custom-routes/runs` | `protect` + `requireDriver` | `customRouteController.submitRun` | Body `routeId` picks the journey (must be one of the vehicle's routes, else 404; omitted = pickup route). Idempotent on `clientRunId`. 201 new / 200 repeat. 409 `NOT_RECORDING`. Quality rejections are a **200/201 with `run.status: REJECTED`**, not an HTTP error; `WRONG_DIRECTION` also returns `suggestedRouteId` + `suggestedDirection`. |
+| `DELETE` | `/api/driver/custom-routes/runs/:runId` | `protect` + `requireDriver` | `customRouteController.discardRun` | Only the driver's own run on either journey, only while that route is `RECORDING`. Renumbers the rest. |
+| `GET` | `/api/manager/custom-routes?status=` | `protect` + `requireManager` | `managerCustomRoutesController.listCustomRoutes` | Own routes only; no geometry. Each item has `direction` and `pairedRouteId`; a drop route shows the vehicle it belongs to. |
 | `GET` | `/api/manager/custom-routes/count` | `protect` + `requireManager` | `…countPendingReview` | Nav badge: routes waiting on the manager. |
 | `GET` | `/api/manager/custom-routes/:routeId` | `protect` + `requireManager` | `…getCustomRoute` | Line, stops, and every accepted ride's matched line. Shows the **candidate** while a live route is being re-recorded. |
 | `PATCH` | `/api/manager/custom-routes/:routeId/confirm` | `protect` + `requireManager` | `…confirmCustomRoute` | `PENDING_REVIEW → ACTIVE`. 409 `NOT_PENDING_REVIEW` if repeated. |
@@ -53,6 +76,7 @@ leak into public lists, search, planning, stats or the shared path cache.
 | `src/utils/customRoute.js` | Provisional route, quality gate, match-and-accept, building the route, `canViewCustomRoute`. |
 | `src/utils/mapMatch/` | `clean.js` (GPS cleaning), `osrm.js` (map matcher adapter), `index.js` (provider switch). |
 | `src/utils/routeConsensus.js` | Pure: pick the best ride, cluster stops. |
+| `src/utils/routeLegs.js` | Pure: which journey (PICKUP / DROP) a live trip runs — start of the journey, else time of day. |
 | `src/utils/geo.js` | Pure geometry: resample, coverage, projection, length. |
 | `src/utils/stopArrival.js` | Pure: has the vehicle pulled up to a stop / left it; which rider belongs to which stop. |
 | `src/services/stopArrivalNotifier.js` | Per-fix arrival check (cached stops, no DB on the hot path); on an arrival emits `vehicle:arrival`, writes the `Notification`, sends the push. Fed by `socket/liveTracking.js`. |
@@ -64,8 +88,9 @@ leak into public lists, search, planning, stats or the shared path cache.
 
 | Model | Key fields | Indexes / invariants |
 |---|---|---|
-| `Route` (custom) | `origin: 'RECORDED'`, `status: RECORDING \| PENDING_REVIEW \| ACTIVE`, `managerId`, `recording.{requiredRuns, acceptedRuns, confidence, warning, builtAt, candidate}`, `pathPolyline`, `stops` | `{managerId, origin, status, isDeleted}`. `routeId` = `CUST-<4 hex of manager>-<6 hex random>` (random, not a count, so two creates cannot collide; retried on duplicate key). Placeholder `routeName/source/destination` = `Recording…` until confirmed. |
-| `RouteRecordingRun` | `routeId`, `clientRunId`, `runNumber`, `status: PENDING_MATCH \| ACCEPTED \| REJECTED \| DISCARDED`, `rejectReason`, `points[≤5000]`, `stops[]`, `matched.{polyline, confidence, provider}` | unique `{routeId, clientRunId}` (idempotent upload); `{routeId, status}`. A REJECTED run stores no track. |
+| `Vehicle` (custom) | `routeId` = PICKUP route, `dropRouteId` = DROP route (`''` until created), `customRouteEnabled` | `{dropRouteId, isDeleted}`. Moving the vehicle to another route clears `dropRouteId`. |
+| `Route` (custom) | `origin: 'RECORDED'`, `direction: PICKUP \| DROP` (default PICKUP), `pairedRouteId`, `status: RECORDING \| PENDING_REVIEW \| ACTIVE`, `managerId`, `recording.{requiredRuns, acceptedRuns, confidence, warning, builtAt, candidate}`, `pathPolyline`, `stops` | `{managerId, origin, status, isDeleted}`. `routeId` = `CUST-<4 hex of manager>-<6 hex random>` (random, not a count, so two creates cannot collide; retried on duplicate key). Placeholder `routeName/source/destination` = `Recording…` until confirmed. |
+| `RouteRecordingRun` | `routeId`, `direction`, `clientRunId`, `runNumber`, `status: PENDING_MATCH \| ACCEPTED \| REJECTED \| DISCARDED`, `rejectReason`, `points[≤5000]`, `stops[]`, `matched.{polyline, confidence, provider}` | unique `{routeId, clientRunId}` (idempotent upload); `{routeId, status}`. A REJECTED run stores no track. |
 
 `Vehicle.routeId` points at the provisional route from the moment the vehicle exists, so live
 tracking and rider enrolment work from the first ride. `recording.candidate` holds a re-recording's
@@ -93,7 +118,9 @@ flowchart TD
 Quality gate (before any matching work): ≥ `CUSTOM_ROUTE_MIN_POINTS` (20) points → else `TOO_FEW_POINTS`;
 ≥ `CUSTOM_ROUTE_MIN_METERS` (500 m) driven → `TOO_SHORT`; not byte-identical to an earlier ride
 (`DUPLICATE`, whole-track fingerprint); start and end within 500 m of the first ride's → else
-`NOT_SAME_ROUTE`. After matching, a trace not on any road is `NOT_ON_ROAD`.
+`NOT_SAME_ROUTE`. A ride that starts and ends where the vehicle's **other journey's** first ride does, or
+runs this route's first ride backwards, is `WRONG_DIRECTION` (checked only when it does not match this
+route's own rides, so a loop route is never refused). After matching, a trace not on any road is `NOT_ON_ROAD`.
 
 Building the route (`routeConsensus.js`): resample each matched ride to 10 m; a ride's score is its mean
 agreement (share of points within 25 m of the other, both ways) with the others; only rides that start and
@@ -120,23 +147,34 @@ line, ordered along it.
   rider rooms of the households whose stop it is, a `VEHICLE_ARRIVAL` `Notification` is stored for each
   (`eventId = arrival:<sessionId>:<order>:<riderId>`, unique, so a repeat never pushes twice) and an
   Expo push is sent to the household's devices. See [`REALTIME.md`](REALTIME.md).
-- **Which rider belongs to which stop.** The rider's pickup place (the enrolment's `pickupPlaceId`, else the
-  rider's `defaultPickupPlaceId`) is matched to the *nearest* stop within 250 m. A rider with no pickup
+- **Which rider belongs to which stop.** On a pickup trip, the rider's pickup place (the enrolment's
+  `pickupPlaceId`, else the rider's `defaultPickupPlaceId`); on a drop trip (the trip runs the vehicle's drop
+  route), the drop-off place (`dropoffPlaceId`, else `defaultDropoffPlaceId`, else the pickup place). That place
+  is matched to the *nearest* stop within 250 m. A rider with no pickup
   place sees the stops and the "shuttle is at a stop" banner but is not pushed for any stop.
 - **Cost.** The stops are cached in memory (5 min; invalidated when a route is confirmed or re-recorded;
   a route with no stops is re-checked every 60 s). A fix costs a box test plus a distance for stops
   within ~130 m: 20,000 fixes against 200 stops take ~25 ms. The database is read only when a stop
   fires (enrolments, pickup places) and the work runs after the ack, so it never slows the driver.
-- **Not done:** a stop passed without stopping is never announced (nor an "approaching" alert); the
-  return direction is not handled; stop names are visible to every parent on the vehicle.
+- **Which journey a trip is.** A vehicle with one journey always runs `vehicle.routeId`. With two
+  journeys (a journey still recording counts: it has no line, so the time of day decides, and no active stops,
+  so no alerts), `driver:start-tracking` takes an optional `direction`; without it the first fix with accuracy
+  ≤ 60 m picks the journey whose start is within 500 m, else the time of day. The ack returns `routeId`,
+  `direction` and `legPending`; `driver:set-direction { vehicleId, direction }` switches it and emits
+  `vehicle:direction` to the vehicle room. A reconnect keeps the running shift's journey. Switching starts
+  the stop state afresh (other stops, other riders' places).
+- **Not done:** a stop passed without stopping is never announced (nor an "approaching" alert); stop names
+  are visible to every parent on the vehicle.
 
 ## 6. Authorization & security rules
 
-- Driver endpoints act only on the route of the vehicle assigned to the caller; another driver's
-  run id is a 404.
+- Driver endpoints act only on the routes of the vehicle assigned to the caller; another vehicle's
+  `routeId` or another driver's run id is a 404. Only a vehicle set up for custom routes lets its driver
+  create one (403 `NOT_ALLOWED`); the route belongs to the vehicle's manager.
 - Manager endpoints scope **every** query by `managerId` and `origin: 'RECORDED'`; another
   manager's route is a **404**, never 403 (ids cannot be probed).
-- `canViewCustomRoute(user, route)`: super-admin always; the owning manager; the driver of a vehicle on it;
+- `canViewCustomRoute(user, route)`: super-admin always; the owning manager; the driver of a vehicle on it
+  (as its pickup **or** drop route — `vehiclesOnRoute`);
   a rider only when the route is `ACTIVE` **and** they have an `ACTIVE` `DriverEnrollment` with a driver whose
   vehicle runs it. Used by `getRouteById`, `getRoutePath`, `getVehiclesByRoute`.
 - **Trial runs (issue #61).** `isEnrolledPassengerOfRoute(user, route)` is the same enrolment check
@@ -164,6 +202,7 @@ line, ordered along it.
 | Effect | Trigger | Detail |
 |---|---|---|
 | External API | every accepted ride | `utils/mapMatch/osrm.js` → `MAP_MATCH_URL` (`/match/v1/driving`). Sent in windows of at most `MAP_MATCH_MAX_POINTS` (default 90) with shared context at the joins; each window's output is trimmed so the joined line never doubles back. A `TooBig` answer halves the window and the working size is remembered. 2 retries, 15 s timeout. |
+| Audit log | driver creates a journey | `CUSTOM_ROUTE_CREATED_BY_DRIVER` (actorRole `driver`, metadata `direction`, `vehicleId`, `pairedRouteId`). |
 | Audit log | confirm, re-record | `ManagerAuditLog` `CUSTOM_ROUTE_CONFIRMED`, `CUSTOM_ROUTE_RERECORD_STARTED` (entityType `ROUTE`). |
 | Cache | confirm | `routeGeometryController._pathCache` entry dropped. |
 | Notification | — | None. `Notification` supports only riders and drivers; the manager's nav badge polls `GET …/count`. |
@@ -183,7 +222,7 @@ line, ordered along it.
   Thresholds in `routeConsensus.js` (25 m cover radius, 150 m endpoint tolerance, 0.8 agreement, 40 m stop
   cluster) are constants — tune on a real five-day sample.
 - `scripts/seed-sandbox.js` seeds one custom route in each state (recording 2/5, to review, live), each with
-  its own vehicle + driver.
+  its own vehicle + driver; the live shuttle also has a DROP route recording (1 of 5), linked to its pickup route.
 - `scripts/migrate-custom-route-status.js` (dry run by default, `--apply`) maps legacy `PENDING_NAMING`.
 - `GOOGLE_ROADS_KEY` is no longer used.
 
@@ -191,7 +230,13 @@ line, ordered along it.
 
 - Approving a vehicle request needs the driver's **email** (existing behaviour of `CREATE_VEHICLE_ACCOUNT`);
   the custom route itself is created at approval, so a rejected request leaves nothing behind.
-- All rides are treated as one direction; `pathPolylineReturn` stays empty for a custom route.
+- The two journeys are two routes, not `pathPolylineReturn` (which stays empty for a custom route).
+  A rider client that draws the live line must follow the trip's `routeId` (`vehicle:update`,
+  `vehicle:direction`), not `vehicle.routeId`.
+- `WRONG_DIRECTION` compares only endpoints (500 m). Two journeys that start and end in the same places
+  (a loop) are not told apart; the driver's choice of card stands.
+- Not yet built on top of #123's statuses (`READY_TO_SUBMIT`, super-admin build): each journey will follow
+  that flow on its own once it lands.
 - Rides are matched inside the upload request (a long ride is a few sequential matcher calls). If the matcher
   is slow the driver's End-journey waits; the app queues the ride if the request times out.
 - Re-recording discards the old rides (`DISCARDED`); they are not recoverable.
@@ -206,6 +251,8 @@ line, ordered along it.
 | Unit | `tests/unit/route-consensus.test.js` | detour loses the vote, half-ride cannot win, `RUNS_DISAGREE`, stop clustering/order, geo helpers |
 | Unit | `tests/unit/geo.test.js` | distance, nearest stop, segment/polyline distance |
 | Unit | `tests/unit/migrate-custom-route-status.test.js` | legacy status mapping |
+| Unit | `tests/unit/route-legs.test.js` | which journey a trip runs: only one, start of the journey, time of day (Colombo), loop fallback; journey start from line or stops |
+| Integration | `tests/integration/custom-routes-pickup-drop.test.js` | driver creates a journey (201, linked both ways), 409 `ROUTE_EXISTS`, double tap makes one route, 403 `NOT_ALLOWED`, 400/401/403 callers; rides go to the named journey only; no `routeId` = pickup; `WRONG_DIRECTION` both ways with the suggested route; `NOT_SAME_ROUTE` still; another vehicle's routeId 404; `current` shows both journeys + `canCreate`; each journey builds its own line and stops; each confirms alone; manager list/detail carry direction, pair and vehicle; another manager 404; drop route visible to its driver and an enrolled rider only, never public; live trip journey choice; drop trips use drop-off places |
 | Unit | `tests/unit/journey-integrity.test.js` | integrity flags: gaps, jumps, out-of-order, no timestamps, invalid coords, poor accuracy (info), stop off track, no matched line, match length, duration mismatch, empty ride; route line + stop order |
 | Integration | `tests/integration/super-admin-diagnostics.test.js` | integrity endpoint: 401/403, 404 unknown/non-recorded, per-ride report + gap flagged on real documents |
 | Integration | `tests/integration/custom-routes.test.js` | provisioning (immediate + approval + rejection), driver endpoints, quality gate, idempotency, pending-match retry, build-once on concurrent last rides, `RUNS_DISAGREE`, confirm/record-more/re-record state machine, ownership 404s, assignability, every visibility rule |

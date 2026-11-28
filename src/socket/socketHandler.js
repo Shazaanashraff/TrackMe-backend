@@ -165,7 +165,11 @@ const setupSocket = (io) => {
             isActive: { $ne: false }
           });
           if (!student) return callback?.({ success: false, error: 'Rider not found' });
-          const driverIds = await Vehicle.find({ routeId, isDeleted: false }).distinct('driverId');
+          // The route may be a vehicle's pickup route or its drop route.
+          const driverIds = await Vehicle.find({
+            isDeleted: false,
+            $or: [{ routeId }, { dropRouteId: routeId }]
+          }).distinct('driverId');
           const enrolled = await DriverEnrollment.exists({
             studentId: riderId,
             driverId: { $in: driverIds.filter(Boolean) },

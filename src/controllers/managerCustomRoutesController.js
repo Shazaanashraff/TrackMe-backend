@@ -18,6 +18,10 @@ const own = (managerId, routeId) => ({ routeId, managerId, origin: 'RECORDED', i
 const listItem = (route, vehicle, driver) => ({
   routeId: route.routeId,
   routeName: route.routeName,
+  // PICKUP (homes -> school) or DROP (school -> homes); the vehicle's other journey is
+  // pairedRouteId. Each is reviewed and confirmed on its own.
+  direction: route.direction || 'PICKUP',
+  pairedRouteId: route.pairedRouteId || '',
   status: route.status,
   distance: route.distance,
   stopsCount: route.stopsCount,
@@ -33,8 +37,11 @@ const listItem = (route, vehicle, driver) => ({
 });
 
 async function vehiclesAndDrivers(managerId, routeIds) {
-  const vehicles = await Vehicle.find({ managerId, routeId: { $in: routeIds }, isDeleted: false })
-    .select('vehicleId vehicleName routeId driverId');
+  const vehicles = await Vehicle.find({
+    managerId,
+    isDeleted: false,
+    $or: [{ routeId: { $in: routeIds } }, { dropRouteId: { $in: routeIds } }]
+  }).select('vehicleId vehicleName routeId dropRouteId driverId');
   const drivers = await Driver.find({ _id: { $in: vehicles.map((v) => v.driverId).filter(Boolean) } }).select('name');
   const driverById = new Map(drivers.map((d) => [String(d._id), d]));
   return { vehicles, driverById };
@@ -57,7 +64,7 @@ exports.listCustomRoutes = async (req, res, next) => {
       .select('-pathPolyline -pathPolylineReturn -stops -recording.candidate')
       .sort({ createdAt: -1 });
     const { vehicles, driverById } = await vehiclesAndDrivers(req.user._id, routes.map((r) => r.routeId));
-    const vehicleByRoute = new Map(vehicles.map((v) => [v.routeId, v]));
+    const vehicleByRoute = new Map(vehicles.flatMap((v) => [[v.routeId, v], [v.dropRouteId, v]]).filter(([id]) => id));
 
     const data = routes.map((route) => {
       const vehicle = vehicleByRoute.get(route.routeId);

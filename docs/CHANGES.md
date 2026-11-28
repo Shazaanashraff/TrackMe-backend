@@ -23,6 +23,22 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-11-28: Custom routes - separate pickup and drop journeys
+- **Branch:** feat/custom-route-pickup-drop
+- **Modules touched:** custom-routes ([CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md)), realtime ([REALTIME.md](modules/REALTIME.md))
+- **What changed:**
+  - A vehicle can have two custom routes: `routeId` (PICKUP, homes -> school) and new `dropRouteId` (DROP, school -> homes), linked by `Route.pairedRouteId`; `Route.direction`, `RouteRecordingRun.direction`, `Vehicle.customRouteEnabled` added.
+  - The driver creates a journey once: `POST /api/driver/custom-routes { direction }`. Rides name their route (`routeId` on `POST /runs`); `GET /current` returns both journeys (`legs`, `canCreate`); discard works on either.
+  - New quality reason `WRONG_DIRECTION` (a ride that runs the other journey's way), with `suggestedRouteId`.
+  - Live trips on a vehicle with two journeys pick theirs from the vehicle's position at the first fix, else the time of day; new `direction` on `driver:start-tracking`, new `driver:set-direction` / `vehicle:direction`. Arrival alerts on a drop trip use the rider's drop-off place.
+  - A custom route is readable through a vehicle's drop route as well as its pickup route (`canViewCustomRoute`, `/api/vehicle/route/:routeId`, `join-route`).
+- **Why:** issue #123 builds one route from the stops tapped in order, but a pickup and a drop take different roads and stops; before this, a drop ride was rejected `NOT_SAME_ROUTE` (or poisoned the route).
+- **Contract impact:** additive. New endpoint `POST /api/driver/custom-routes`; new body field `routeId` on `POST /runs`; new response fields `legs`, `canCreate`, `direction`, `pairedRouteId`, `suggestedRouteId`, `suggestedDirection`; manager list/detail `direction`, `pairedRouteId`; enrolment vehicle `dropRouteId`; socket `driver:start-tracking` `direction` in / `direction` + `legPending` out, `vehicle:update.direction`, `driver:set-direction`, `vehicle:direction`, `vehicle:subscribe` `vehicle.dropRouteId`. Old driver apps keep working (no `routeId` = pickup route). **Consuming app docs not yet updated** (driver-app `ROUTE_MANAGEMENT.md`, web-admin `CUSTOM_ROUTES.md`, user-app `LIVE_MAP.md`) - see follow-ups.
+- **Tests:** `tests/integration/custom-routes-pickup-drop.test.js` (new, incl. another-manager 404, other-vehicle 404, not-allowed 403), `tests/unit/route-legs.test.js` (new). **Not run in this session** (dependencies could not be installed: TLS interception on the npm registry).
+- **Docs updated:** CUSTOM_ROUTES.md, REALTIME.md, TESTING_GUIDE.md, this entry.
+- **Migration:** none. Existing custom routes read as PICKUP (schema default); vehicles already on a custom route count as set up for custom routes.
+- **Follow-ups / known issues:** build on #123 (`READY_TO_SUBMIT`, super-admin build) per journey once `feat/self-hosted-matcher-approval` is pushed; manager "allow custom routes" without provisioning a pickup route (web-admin); driver-app Pickup/Drop cards + `WRONG_DIRECTION` prompt; web-admin grouping by vehicle; user-app follows the trip's `routeId`.
+
 ## 2026-11-28 — Google API usage counting + custom-route journey integrity check
 - **Branch:** main
 - **Modules touched:** [eta-transit](modules/ETA_TRANSIT.md) (doc written for the Google half), [custom-routes](modules/CUSTOM_ROUTES.md)
