@@ -195,7 +195,11 @@ describe('record -> confirm -> parent sees stops -> shuttle arrives -> parent is
     await emit(driverSocket, 'driver:location', { vehicleId: 'E2E-V-1', ...lineBeforeConfirm[Math.floor(lineBeforeConfirm.length / 4)], speed: 0, accuracy: 8 });
     await settle(200);
     expect(arrivals).toHaveLength(0);
-    expect((await request(app).get(`/api/routes/${route.routeId}`).set(...authHeader(parent.token))).status).toBe(404);
+    // A trial run: the parent gets the route record (so the shuttle shows on the map), but no stops.
+    const trial = await request(app).get(`/api/routes/${route.routeId}`).set(...authHeader(parent.token));
+    expect(trial.status).toBe(200);
+    expect(trial.body.data.trial).toBe(true);
+    expect(trial.body.data.stops).toEqual([]);
 
     // 4. The manager confirms.
     const confirm = await request(app)

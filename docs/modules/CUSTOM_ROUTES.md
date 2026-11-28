@@ -139,6 +139,16 @@ line, ordered along it.
 - `canViewCustomRoute(user, route)`: super-admin always; the owning manager; the driver of a vehicle on it;
   a rider only when the route is `ACTIVE` **and** they have an `ACTIVE` `DriverEnrollment` with a driver whose
   vehicle runs it. Used by `getRouteById`, `getRoutePath`, `getVehiclesByRoute`.
+- **Trial runs (issue #61).** `isEnrolledPassengerOfRoute(user, route)` is the same enrolment check
+  without the `ACTIVE` status requirement. A rider enrolled with a driver on a route that is still
+  `RECORDING` / `PENDING_REVIEW` (a trial run) then gets:
+  - `GET /api/routes/:routeId` -> **200** with the route record, `trial: true`, `stops: []`, `stopsCount: 0`,
+    empty `pathPolyline` / `pathPolylineReturn`, and no `recording` block (the candidate line and stops are never
+    shown before approval). This lets the shuttle open and its vehicle show on the live map.
+  - `GET /api/vehicle/route/:routeId` -> the vehicle(s) on the route (the vehicle is visible; the route line is not).
+  - `GET /api/vehicle/routes/:routeId/path` -> still **404** until the manager confirms.
+  A rider with no enrolment on the route, and every other caller, still gets 404 / an empty list. Once the
+  route is `ACTIVE` the rider gets the full route, path and stops as before.
 - `listableRouteFilter()` (`origin: { $ne: 'RECORDED' }`) keeps custom routes out of `GET /api/routes`,
   `/paginated`, `/api/vehicle/routes`, `/stops`, `/plan` and the stats — **at every status**.
 - `getRoutePath` never puts a custom route in `pathCache` (served with no access check) and never calls the

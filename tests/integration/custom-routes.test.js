@@ -683,9 +683,12 @@ describe('who can see a custom route', () => {
 
   it('hides the line from an enrolled rider until the manager confirms, then shows it', async () => {
     await enrol();
-    // Waiting for review: the rider sees no route at all.
+    // Waiting for review: the rider still gets the route record (so the shuttle opens
+    // and its vehicle shows on the live map), but no line.
     expect((await request(app).get(pathUrl()).set(...authHeader(rider.token))).status).toBe(404);
-    expect((await request(app).get(routeUrl()).set(...authHeader(rider.token))).status).toBe(404);
+    const trial = await request(app).get(routeUrl()).set(...authHeader(rider.token));
+    expect(trial.status).toBe(200);
+    expect(trial.body.data.trial).toBe(true);
 
     await request(app).patch(`/api/manager/custom-routes/${fleet.route.routeId}/confirm`)
       .set(...fleet.asManager()).send({ routeName: 'Visible After Confirm' });
@@ -702,6 +705,46 @@ describe('who can see a custom route', () => {
 
     // Still not to the outsider.
     expect((await request(app).get(pathUrl()).set(...authHeader(outsider.token))).status).toBe(404);
+  });
+
+  // The tests below run after the enrolment above exists, and reset the route's status
+  // themselves, so they do not depend on what the previous test left behind.
+  it('a trial run shows an enrolled rider the route record, but no stops, line or recording data', async () => {
+    await Route.updateOne({ routeId: fleet.route.routeId }, {
+      $set: {
+        status: 'PENDING_REVIEW',
+        pathPolyline: encodePolyline([{ lat: 6.9, lng: 79.85 }, { lat: 6.91, lng: 79.86 }]),
+        pathPolylineReturn: encodePolyline([{ lat: 6.91, lng: 79.86 }, { lat: 6.9, lng: 79.85 }]),
+        stops: [{ stopName: 'Gate', order: 1, lat: 6.9, lng: 79.85 }],
+        stopsCount: 1
+      }
+    });
+    const res = await request(app).get(routeUrl()).set(...authHeader(rider.token));
+    expect(res.status).toBe(200);
+    expect(res.body.data.trial).toBe(true);
+    expect(res.body.data.routeId).toBe(fleet.route.routeId);
+    expect(res.body.data.pathPolyline).toBe('');
+    expect(res.body.data.pathPolylineReturn).toBe('');
+    expect(res.body.data.stops).toEqual([]);
+    expect(res.body.data.stopsCount).toBe(0);
+    expect(res.body.data.recording).toBeUndefined();
+    // The line itself stays hidden until approval.
+    expect((await request(app).get(pathUrl()).set(...authHeader(rider.token))).status).toBe(404);
+  });
+
+  it('an enrolled rider sees the trial-run vehicle on the route; a rider who is not enrolled sees none', async () => {
+    await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status: 'PENDING_REVIEW' } });
+    const mine = await request(app).get(vehiclesUrl()).set(...authHeader(rider.token));
+    expect(mine.status).toBe(200);
+    expect(mine.body.data).toHaveLength(1);
+
+    const theirs = await request(app).get(vehiclesUrl()).set(...authHeader(outsider.token));
+    expect(theirs.body.data).toEqual([]);
+  });
+
+  it('a trial run is still a 404 for a rider who is not enrolled on it', async () => {
+    await Route.updateOne({ routeId: fleet.route.routeId }, { $set: { status: 'PENDING_REVIEW' } });
+    expect((await request(app).get(routeUrl()).set(...authHeader(outsider.token))).status).toBe(404);
   });
 
   it('never puts a custom route in the shared path cache, and never calls Google for it', async () => {

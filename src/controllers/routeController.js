@@ -1,7 +1,7 @@
 const Route = require('../models/Route');
 const Vehicle = require('../models/Vehicle');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
-const { canViewCustomRoute } = require('../utils/customRoute');
+const { canViewCustomRoute, isEnrolledPassengerOfRoute } = require('../utils/customRoute');
 
 const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
 
@@ -126,6 +126,19 @@ exports.getAllRoutes = async (req, res, next) => {
   }
 };
 
+// What an enrolled rider may see of a trial-run custom route: its identity and status,
+// with no stops, path or recording data (the candidate line is never shown before approval).
+const trialRouteView = (route) => {
+  const data = route.toObject();
+  delete data.recording;
+  data.stops = [];
+  data.stopsCount = 0;
+  data.pathPolyline = '';
+  data.pathPolylineReturn = '';
+  data.trial = true;
+  return data;
+};
+
 // @desc    Get single route by ID
 // @route   GET /api/routes/:routeId
 exports.getRouteById = async (req, res, next) => {
@@ -139,7 +152,13 @@ exports.getRouteById = async (req, res, next) => {
     // A custom route is only readable by the people it belongs to; anyone else is
     // told it does not exist (a 404, not a 403, so its id cannot be probed).
     if (route.origin === 'RECORDED' && !(await canViewCustomRoute(req.user, route))) {
-      return res.status(404).json({ success: false, message: 'Route not found' });
+      // A rider enrolled with a driver on a trial run (not yet approved) still gets the
+      // route record, so their shuttle can open and its vehicle shows on the live map.
+      // The path, stops and recording data stay hidden until the manager approves it.
+      if (!(await isEnrolledPassengerOfRoute(req.user, route))) {
+        return res.status(404).json({ success: false, message: 'Route not found' });
+      }
+      return res.status(200).json({ success: true, data: trialRouteView(route) });
     }
 
     res.status(200).json({
