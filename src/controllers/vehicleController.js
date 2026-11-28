@@ -123,7 +123,10 @@ exports.getVehiclesByRoute = async (req, res, next) => {
     }
 
     // Filter vehicles by effective route lookup
-    if (route) {
+    if (route && route.origin === 'RECORDED') {
+      // A custom route can be a vehicle's pickup route or its drop route.
+      filter.$or = [{ routeId: route.routeId }, { dropRouteId: route.routeId }];
+    } else if (route) {
       filter.routeId = route.routeId;
     } else {
       // Fallback: accept the input routeId string as-is

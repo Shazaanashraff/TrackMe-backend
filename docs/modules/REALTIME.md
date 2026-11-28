@@ -42,6 +42,13 @@ rider may watch is whichever one that driver currently has.
 | `driver:start-tracking` | `{ vehicleId, startedAt? }` | `{ success, data: { vehicleId, routeId, vehicleName, numberPlate, sessionId, startedAt } }` or `{ success:false, code, error }` | `vehicleId` must resolve to a vehicle assigned to the caller. Marks the vehicle `live: true` even before the first fix. `startedAt` (ISO string) is **optional and additive** — the driver app sends it only when a shift that was started offline has just reconnected, so the recorded duration reflects the real GO press. It is clamped to `[now − 6h, now]`; anything in the future, older than that, or unparseable is ignored and the server stamps `now`. |
 | `driver:location` | `{ vehicleId, routeId?, lat, lng, timestamp?, accuracy?, speed?, heading? }` | `{ success, data: { acceptedAt, stale? } }` or `{ success:false, code, error }` | The hot path — upserts the vehicle's single `VehicleLiveLocation` doc and fans out `vehicle:update`. No prior `start-tracking` on this socket re-adopts the session rather than failing (see §6). |
 | `driver:stop-tracking` | `{ vehicleId }` | `{ success:true }` or failure | Immediate offline — no grace period. |
+| `driver:set-direction` | `{ vehicleId, direction: 'PICKUP' \| 'DROP' }` | `{ success, data: { routeId, direction } }` or `NOT_TRACKING` / `INVALID_INPUT` | Switches a running trip between the vehicle's two custom-route journeys (the automatic choice was wrong). Emits `vehicle:direction`. See [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md) "Which journey a trip is". |
+
+**Pickup / drop journeys.** `driver:start-tracking` also takes an optional `direction` and its ack
+returns `direction` and `legPending` (both `null`/`false` for a vehicle with one journey). For a vehicle
+with two journeys the trip's `routeId` is that journey's route, not `vehicle.routeId`; when
+`legPending` is true the first fix with accuracy ≤ 60 m settles it, and `vehicle:update.routeId` /
+`.direction` carry the result. A client-sent `routeId` on `driver:location` is ignored for such a vehicle.
 
 `timestamp` is epoch ms from the device clock, **additive** (omitting it falls back to server
 time). It exists so a replayed offline buffer can be told apart from a fresh fix — see §6.
@@ -66,6 +73,7 @@ Unchanged from before: `join-route`, `leave-route` — QR attendance only, untou
 | `vehicle:update` | `vehicle:<vehicleId>` | every **accepted** `driver:location` — see payload below |
 | `vehicle:status` | `vehicle:<vehicleId>` | `{ vehicleId, live, reason, at }` — `reason` is one of `DRIVER_STARTED` \| `DRIVER_STOPPED` \| `DRIVER_DISCONNECTED` \| `STALE_TIMEOUT` |
 | `vehicle:arrival` | `vehicle:<vehicleId>` (`forYou: false`) and the `student:<riderId>` rooms of the households the stop belongs to (`forYou: true`) | `{ vehicleId, routeId, stopOrder, stopName, lat, lng, at, arrivalId, forYou }` - a custom route's shuttle has pulled up to a stop. A household's sockets get both; clients treat `forYou: true` as winning. See [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md) |
+| `vehicle:direction` | `vehicle:<vehicleId>` | `{ vehicleId, routeId, direction, at }` — the driver switched the trip to the vehicle's other custom-route journey; draw that route's line and stops |
 | `vehicle:departure` | `vehicle:<vehicleId>` | `{ vehicleId, stopOrder, stopName, lat, lng, at }` - it drove away from the stop it was waiting at, or the shift ended |
 | `vehicle:access-revoked` | `vehicle:<vehicleId>` | `{ vehicleId, riderId }` — emitted when a rider's ACTIVE enrolment is removed (`DELETE /api/enrollments/:id`); tells a watching socket to leave, since there is no other trigger that would make it stop |
 | `error` | the socket | error channel |

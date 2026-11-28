@@ -1081,6 +1081,7 @@ exports.reviewVehicleRequest = async (req, res, next) => {
           serviceType: vehiclePayload.serviceType || 'PUBLIC'
         });
         vehiclePayload.routeId = provisionalRoute.routeId;
+        vehiclePayload.customRouteEnabled = true;
       }
 
       try {

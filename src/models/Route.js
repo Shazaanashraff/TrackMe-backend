@@ -5,6 +5,10 @@ const ORIGIN_TYPES = ['SYSTEM', 'RECORDED'];
 // RECORDING = custom route still collecting its recording rides; PENDING_REVIEW = rides
 // merged, waiting for the manager to confirm; ACTIVE = live. Public routes are always ACTIVE.
 const ROUTE_STATUSES = ['ACTIVE', 'RECORDING', 'PENDING_REVIEW'];
+// Which journey a custom route is: the morning pickup (homes -> school) or the
+// afternoon drop (school -> homes). The two take different roads and stops, so each
+// is its own route, linked through pairedRouteId. See docs/modules/CUSTOM_ROUTES.md.
+const ROUTE_DIRECTIONS = ['PICKUP', 'DROP'];
 
 const routeSchema = new mongoose.Schema({
   routeId: {
@@ -113,6 +117,19 @@ const routeSchema = new mongoose.Schema({
     enum: ROUTE_STATUSES,
     default: 'ACTIVE'
   },
+  // Custom routes only. Existing custom routes are pickup routes.
+  direction: {
+    type: String,
+    enum: ROUTE_DIRECTIONS,
+    default: 'PICKUP'
+  },
+  // The routeId of the other journey of the same vehicle (pickup <-> drop), or ''.
+  pairedRouteId: {
+    type: String,
+    default: '',
+    trim: true,
+    uppercase: true
+  },
   recordedMeta: {
     recordedByDriverId: { type: mongoose.Schema.Types.ObjectId, ref: 'Driver', default: null },
     recordedByVehicleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vehicle', default: null },
@@ -151,5 +168,7 @@ routeSchema.index({ managerId: 1, origin: 1, status: 1, isDeleted: 1 });
 routeSchema.index({ serviceType: 1, isActive: 1, isDeleted: 1 });
 routeSchema.index({ managerId: 1, status: 1, isDeleted: 1 });
 routeSchema.index({ province: 1 });
+
+routeSchema.statics.DIRECTIONS = ROUTE_DIRECTIONS;
 
 module.exports = mongoose.model('Route', routeSchema);

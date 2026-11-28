@@ -91,12 +91,13 @@ function step(state, stops, fix, now = Date.now()) {
 const PICKUP_MATCH_METERS = 250;
 
 /**
- * Work out which stop each rider's pickup place belongs to.
+ * Work out which stop each rider's place belongs to (the pickup place on a pickup trip,
+ * the drop-off place on a drop trip).
  * @param {Array<{lat:number,lng:number}>} pickups
  * @param {Array<{order:number,lat:number,lng:number}>} stops
  * @returns {Map<number, Array>} stop order -> the pickups assigned to it
  */
-function assignPickups(pickups, stops, maxMeters = PICKUP_MATCH_METERS) {
+function assignPlaces(pickups, stops, maxMeters = PICKUP_MATCH_METERS) {
   const byStop = new Map();
   for (const pickup of pickups || []) {
     let best = null;
@@ -117,7 +118,9 @@ function assignPickups(pickups, stops, maxMeters = PICKUP_MATCH_METERS) {
 
 module.exports = {
   PICKUP_MATCH_METERS,
-  assignPickups,
+  assignPlaces,
+  // Older name, kept for existing callers and tests.
+  assignPickups: assignPlaces,
   ARRIVE_RADIUS_M,
   LEAVE_RADIUS_M,
   MAX_ARRIVE_SPEED_MPS,

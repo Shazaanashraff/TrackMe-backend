@@ -21,6 +21,7 @@ const DEFAULT_WINDOW_MS = 1000;
 const LIMITS = {
   'driver:start-tracking': 2,
   'driver:stop-tracking': 2,
+  'driver:set-direction': 2,
   'driver:location': 60,
   'vehicle:subscribe': 5,
   'vehicle:unsubscribe': 5

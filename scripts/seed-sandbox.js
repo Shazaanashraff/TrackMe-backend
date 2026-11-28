@@ -266,6 +266,8 @@ async function seedCustomRoutes(managers) {
       driverId: driver._id,
       managerId: manager._id,
       seatCapacity: 20,
+      // The driver may create the vehicle's other journey (the drop route) from the app.
+      customRouteEnabled: true,
       isActive: true,
       isDeleted: false,
     });
@@ -291,6 +293,51 @@ async function seedCustomRoutes(managers) {
     }));
     created.push({ route, vehicle, driver });
   }
+
+  // The live shuttle's afternoon journey: a DROP route (school -> homes, on a road ~330 m
+  // east) still recording, 1 of 5 rides in, linked to the live pickup route. Signing in as
+  // the live driver shows both journeys: "Pickup · live" and "Drop · ride 2 of 5".
+  const live = created.find((c) => c.route.status === 'ACTIVE');
+  const dropRide = (dLng, n = 40) => ride(dLng, n).reverse().map((p, i) => ({
+    ...p, lng: p.lng + 0.003, t: 1_700_000_000_000 + i * 5000,
+  }));
+  const drop = await Route.create({
+    routeId: 'SANDBOX-CUST-DROP',
+    routeName: 'Recording…',
+    source: 'Recording…',
+    destination: 'Recording…',
+    distance: 0,
+    fare: 0,
+    origin: 'RECORDED',
+    status: 'RECORDING',
+    direction: 'DROP',
+    pairedRouteId: live.route.routeId,
+    managerId: manager._id,
+    createdBy: manager._id,
+    isActive: true,
+    isDeleted: false,
+    recording: { requiredRuns: 5, acceptedRuns: 1 },
+  });
+  await Route.updateOne({ _id: live.route._id }, { $set: { pairedRouteId: drop.routeId } });
+  await Vehicle.updateOne({ _id: live.vehicle._id }, { $set: { dropRouteId: drop.routeId } });
+  const dropPoints = dropRide(0);
+  await RouteRecordingRun.create({
+    routeId: drop.routeId,
+    direction: 'DROP',
+    vehicleId: live.vehicle._id,
+    driverId: live.driver._id,
+    managerId: manager._id,
+    clientRunId: 'sandbox-DROP-1',
+    runNumber: 1,
+    status: 'ACCEPTED',
+    startedAt: new Date(1_700_050_000_000),
+    endedAt: new Date(1_700_050_000_000 + 1_500_000),
+    durationSec: 1500,
+    distanceM: 2200,
+    points: dropPoints,
+    stops: [{ lat: 6.915, lng: 79.853, name: 'Bakery corner' }, { lat: 6.903, lng: 79.853, name: 'Bus halt' }],
+    matched: { polyline: encodePolyline(toLine(dropPoints)), confidence: 0.9, provider: 'osrm', matchedAt: new Date() },
+  });
   return created;
 }
 
