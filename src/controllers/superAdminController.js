@@ -1112,7 +1112,9 @@ exports.reviewVehicleRequest = async (req, res, next) => {
       // The vehicle's driver has nothing left to drive — leaving their account
       // active is an orphaned live login with no vehicle behind it.
       if (vehicle.driverId) {
-        await Driver.findByIdAndUpdate(vehicle.driverId, { $set: { isActive: false } });
+        await Driver.findByIdAndUpdate(vehicle.driverId, {
+          $set: { isActive: false, 'refreshToken.tokenHash': null, 'refreshToken.expiresAt': null }
+        });
       }
     }
 

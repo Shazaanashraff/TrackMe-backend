@@ -32,9 +32,9 @@ All under `/api/auth` (`src/routes/authRoutes.js`). Every public endpoint runs a
 | `POST` | `/register` | public | `register` | `validateRegister`. Creates an `Identity` + unverified `User` profile + the account holder's own `RiderProfile` + OTP. Optionally takes `category` (`SCHOOL`/`UNIVERSITY`/`OFFICE`) and `details` (what that category asks for, e.g. `{ grade }`), validated by `validateSignupDetails` and seeded onto that rider — see [`PROFILES.md`](PROFILES.md) §8. Both optional, so a client released before they existed still registers; Google sign-in never carries them and the app collects them on first launch. Duplicate email ⇒ 409 `code: 'EMAIL_IN_USE'`; if the match is the caller's own `User` profile and the submitted password is correct, adds `canSignIn: true`. |
 | `POST` | `/verify-email` | public | `verifyEmail` | 6-digit OTP. |
 | `POST` | `/resend-verification-otp` | public | `resendVerificationOtp` | **No validator** — see §9. |
-| `POST` | `/login` | public | `login` | Accepts `identifier`/`email` + `password` (+ optional `audience`). Unverified ⇒ 403 `requiresVerification`, not a generic failure. A driver code as `identifier` bypasses `Identity` entirely — see §4. |
+| `POST` | `/login` | public | `login` | Accepts `identifier`/`email` + `password` (+ optional `audience`, and `rememberMe`: only boolean `true` selects the long session, §6). Unverified ⇒ 403 `requiresVerification`, not a generic failure. A driver code as `identifier` bypasses `Identity` entirely — see §4. |
 | `POST` | `/google` | public | `googleSignIn` | `validateGoogleSignIn`. |
-| `POST` | `/refresh-token` | public | `refreshAccessToken` | Rotates the pair. |
+| `POST` | `/refresh-token` | public | `refreshAccessToken` | Rotates the pair; each refresh token works once. 401 when it is unknown, spent, expired, past the remember-me cap, or the account is deactivated. |
 | `POST` | `/forgot-password/request-otp` | public | `requestPasswordResetOtp` | |
 | `POST` | `/forgot-password/verify-otp` | public | `verifyPasswordResetOtp` | Returns a short-lived reset token. |
 | `POST` | `/forgot-password/reset` | public | `resetPasswordWithToken` | |
@@ -113,6 +113,19 @@ flowchart TD
 - **Pending deletion.** While a rider's PRIMARY has `deletion.purgeAt`, `protect` answers 423
   `ACCOUNT_PENDING_DELETION` to every call except `GET /api/auth/me`, `POST /api/auth/logout`,
   `POST /api/auth/delete-account/cancel` and `/api/notifications/device-token`.
+- **Session length.** Access tokens last `ACCESS_TOKEN_EXPIRES_IN` (15m). Without `rememberMe`
+  the refresh token lasts `REFRESH_TOKEN_EXPIRES_IN` (7d) from the latest refresh. With it, the
+  window is `REMEMBER_ME_IDLE_EXPIRES_IN` (30d) and the session ends
+  `REMEMBER_ME_MAX_EXPIRES_IN` (90d) after the password sign-in; both tokens are shortened to fit
+  under that cap. The choice and the sign-in time travel in the signed refresh token (`rm`, `si`).
+- **Rotation is atomic.** A refresh writes the new hash only if the spent one is still stored, so
+  concurrent uses of one token produce one winner, and a revoke in between wins.
+- **What ends a stored session:** logout, any password change or reset, and deactivation. A
+  `pre('save')` hook on the account schema clears `refreshToken` when `password` changes or
+  `isActive` turns false. Query-style updates (`updateOne`, `findByIdAndUpdate`) skip the hook, so
+  they must clear it themselves.
+- **One session per profile.** Only one refresh-token hash is stored, so signing in on a second
+  device ends the first one's session at its next refresh.
 - `optionalAuth` hydrates `req.user` when a token is present but does not reject anonymous callers.
 - `requireRoles(...roles)` is the single role gate; the named exports are thin wrappers. Manager
   endpoints must **additionally** scope to owned resources (see
@@ -219,6 +232,7 @@ flowchart TD
 |---|---|---|
 | Unit | `tests/unit/rate-limiters.test.js` | `apiLimiter` per account (two accounts on one address apart, one account across addresses together), per `CF-Connecting-IP` without a token, forged/refresh tokens on the address, `req.ip` fallback; `authLimiter` per address only. |
 | Integration | `tests/integration/auth-ip-rate-limit.test.js` | `authLimiter` throttles `/api/auth/*` after its max and resets after the window. |
+| Integration | `tests/integration/session-lifetime.test.js` | remember-me and short lifetimes, the sliding window and 90-day cap, single-use rotation including concurrent use, and every event that ends a session. |
 | Unit | `tests/unit/account-login-filter.test.js` | `loginFilterForRole` — the account/profile precedence multiple rider profiles depend on. |
 | Unit | `tests/unit/recoverable-password.test.js` | AES-GCM round trip, the feature gate, a fresh IV per record, and refusal (not garbage, not a throw) on a wrong key, a tampered tag, an unknown version, or malformed input. |
 | Integration | `tests/integration/manager-driver-password.test.js` | Viewing a driver password: the cross-manager refusal, unauthenticated refusal, the audit entry (and that it never contains the password), 404 for a pre-feature driver, 503 with the feature off, ciphertext absent from ordinary reads, and that storage is encrypted while `password` stays bcrypt. |

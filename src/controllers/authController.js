@@ -9,6 +9,7 @@ const {
   refreshTokenExpiresIn,
   hashToken,
   safeCompare,
+  rememberMeSecondsLeft,
   issueTokensForUser
 } = require('../utils/tokens');
 const { userPayload, hydrateIdentity } = require('../utils/accountPayload');
@@ -393,6 +394,8 @@ exports.login = async (req, res, next) => {
     // Drivers sign in with either their driver code or an email, so the field is
     // an identifier. `email` is still accepted for every existing caller.
     const { email, identifier, password } = req.body;
+    // Only a real boolean asks for the long session; apps that send nothing keep the short one.
+    const rememberMe = req.body.rememberMe === true;
     const rawIdentifier = String(identifier ?? email ?? '').trim();
     const isDriverCode = looksLikeDriverCode(rawIdentifier);
     const normalizedIdentifier = isDriverCode
@@ -432,7 +435,7 @@ exports.login = async (req, res, next) => {
         });
       }
 
-      const tokens = await issueTokensForUser(user, role);
+      const tokens = await issueTokensForUser(user, role, { rememberMe });
 
       return res.status(200).json({
         success: true,
@@ -518,7 +521,7 @@ exports.login = async (req, res, next) => {
       await identity.save();
     }
 
-    const tokens = await issueTokensForUser(user, role);
+    const tokens = await issueTokensForUser(user, role, { rememberMe });
 
     res.status(200).json({
       success: true,
@@ -694,7 +697,35 @@ exports.refreshAccessToken = async (req, res, next) => {
       });
     }
 
-    const tokens = await issueTokensForUser(user, role);
+    // Deactivating through the app clears the stored token. This also covers an
+    // account switched off any other way.
+    if (user.isActive === false) {
+      return res.status(401).json({
+        success: false,
+        message: 'Account has been deactivated. Contact super admin.'
+      });
+    }
+
+    const rememberMe = decoded.rm === true;
+    if (rememberMe && rememberMeSecondsLeft(decoded.si) <= 0) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session expired. Please sign in again.'
+      });
+    }
+
+    const tokens = await issueTokensForUser(user, role, {
+      rememberMe,
+      signedInAt: decoded.si,
+      replacing: user.refreshToken.tokenHash
+    });
+    // Another request spent this token, or it was revoked, since we read it.
+    if (!tokens) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid refresh token'
+      });
+    }
     const identity = await hydrateIdentity(user);
 
     res.status(200).json({

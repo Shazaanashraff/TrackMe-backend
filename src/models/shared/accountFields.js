@@ -137,6 +137,17 @@ const applyAccountFields = (schema, { emailOptional = false, multiplePerIdentity
 
   applyPasswordAuth(schema);
 
+  // A new password or a deactivation ends the stored session, whichever
+  // endpoint made the change. Only `save()` runs this: a query-style update that
+  // does either must clear `refreshToken` itself.
+  schema.pre('save', function endStoredSession(next) {
+    const deactivated = this.isModified('isActive') && this.isActive === false;
+    if (!this.isNew && (deactivated || this.isModified('password'))) {
+      this.refreshToken = { tokenHash: null, expiresAt: null };
+    }
+    next();
+  });
+
   return schema;
 };
 

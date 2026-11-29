@@ -77,6 +77,12 @@ off these responses.
 >
 > See `tests/integration/manager-enrollment-roster.test.js`.
 
+> **Approving a vehicle removal ends the driver's session** (web-admin #143). The approval switches
+> the driver off with `findByIdAndUpdate`, which skips the account schema's `pre('save')` hook, so
+> the same update clears `refreshToken`. Any other query-style write that deactivates an account or
+> changes its password must do the same ([`AUTH.md`](AUTH.md)). See
+> `tests/integration/session-lifetime.test.js`.
+
 ## What this doc must cover
 
 Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·

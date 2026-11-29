@@ -23,6 +23,21 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-11-28: Remember me, single-use refresh tokens, revocation (web-admin #143)
+- **Branch:** issue/143-remember-me-sessions
+- **Modules touched:** auth ([AUTH.md](modules/AUTH.md))
+- **What changed:**
+  - `rememberMe: true` at login gives a 30 day sliding session capped at 90 days; both are env settings.
+  - Refresh tokens carry a unique id and rotate atomically, so each works once.
+  - A password reset by a manager and any deactivation now end the stored session; refresh also refuses a deactivated account.
+  - `JWT_EXPIRES_IN` is no longer read; the env examples match the code defaults.
+- **Why:** manager sessions ended too soon and Remember me changed nothing.
+- **Contract impact:** `POST /api/auth/login` accepts `rememberMe`. Clients that omit it keep the same lifetimes. A second concurrent use of a refresh token now gets 401. Web-admin AUTH.md updated.
+- **Tests:** `tests/integration/session-lifetime.test.js` (new).
+- **Docs updated:** AUTH.md, TESTING_GUIDE row, env examples, render.yaml notes.
+- **Migration:** none. Before deploying, check the host's environment: if `JWT_EXPIRES_IN` is what sets the refresh lifetime, set `REFRESH_TOKEN_EXPIRES_IN` instead.
+- **Follow-ups / known issues:** still one session per profile. Drivers are signed out when their manager resets their password.
+
 ## 2026-11-28: Custom routes - separate pickup and drop journeys
 - **Branch:** feat/custom-route-pickup-drop
 - **Modules touched:** custom-routes ([CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md)), realtime ([REALTIME.md](modules/REALTIME.md))
