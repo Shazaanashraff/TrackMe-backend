@@ -109,48 +109,6 @@ exports.validateRouteId = [
 ];
 
 // Vehicle Validation Rules
-exports.validateCreateVehicle = [
-  body('vehicleId')
-    .trim()
-    .notEmpty().withMessage('Vehicle ID is required')
-    .matches(/^[A-Z0-9\-_]+$/).withMessage('Vehicle ID must contain only alphanumeric characters, hyphens, and underscores'),
-  body('vehicleName')
-    .trim()
-    .notEmpty().withMessage('Vehicle name is required')
-    .isLength({ min: 2, max: 50 }).withMessage('Vehicle name must be between 2 and 50 characters'),
-  body('registrationNumber')
-    .trim()
-    .notEmpty().withMessage('Registration number is required')
-    .matches(/^[A-Z0-9\-]+$/).withMessage('Invalid registration number format'),
-  body('routeId')
-    .trim()
-    .notEmpty().withMessage('Route ID is required'),
-  // Optional since drivers are no longer asked for a seat count when they
-  // register a vehicle. The bounds still apply to anything that does send one
-  // (seat-map bookings read it — see bookingController.getAvailableSeats).
-  body('seatCapacity')
-    .optional()
-    .isInt({ min: 1, max: 100 }).withMessage('Seat capacity must be between 1 and 100'),
-  body('vehicleType')
-    .optional()
-    .isIn(['AC', 'NON-AC', 'DELUXE', 'SLEEPER']).withMessage('Invalid vehicle type'),
-  body('serviceType')
-    .optional()
-    .isIn(SERVICE_TYPES).withMessage('Invalid service type'),
-  body('bookingEnabled')
-    .optional()
-    .isBoolean().withMessage('bookingEnabled must be a boolean'),
-  body('registrationExpiry')
-    .optional()
-    .isISO8601().withMessage('Invalid date format'),
-  body('insuranceExpiry')
-    .optional()
-    .isISO8601().withMessage('Invalid date format'),
-  body('nextServiceDate')
-    .optional()
-    .isISO8601().withMessage('Invalid date format')
-];
-
 exports.validateUpdateVehicle = [
   body('vehicleName')
     .optional()

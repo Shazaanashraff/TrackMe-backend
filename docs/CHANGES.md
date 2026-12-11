@@ -23,6 +23,21 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-12-11: The vehicle owns the organization; one way to create vehicles and drivers
+- **Branch:** feature/vehicle-owns-organization
+- **Modules touched:** admin ([ADMIN.md](modules/ADMIN.md)), driver ([DRIVER.md](modules/DRIVER.md)), vehicles ([BUSES.md](modules/BUSES.md))
+- **What changed:**
+  - New `src/utils/vehicleOrganization.js`: a vehicle's service type follows from its organization (PUBLIC with none), and a driver's organization is a copy of their vehicle's, written only by `refreshDriverOrganizations`.
+  - The vehicle ID is generated from the plate (`src/utils/vehicleId.js`). Vehicles are only created on the Vehicles page; `POST /api/manager/drivers` picks an existing fleet vehicle and no longer creates vehicles or organizations; `POST /api/vehicle/register` is removed.
+  - Approving a CREATE_VEHICLE_ACCOUNT request with no driver now creates the vehicle alone. Before this it tried to provision a driver from an empty payload and failed with a 400.
+  - New `scripts/reconcile-vehicle-organizations.js` (`npm run reconcile:vehicle-orgs`, dry run by default).
+- **Why:** the Add Vehicle and Add Driver forms both asked for the organization, and the two answers could contradict each other and the service type; Add Driver could also create a vehicle without super admin approval.
+- **Contract impact:** `POST /api/manager/vehicle-accounts` ignores `vehicleId`, `serviceType` and driver fields, takes `organizationId`, and dedupes pending requests by plate. `PUT /api/manager/vehicles/:vehicleId` takes `organizationId` instead of `serviceType` (an old `serviceType` is ignored). `POST /api/manager/drivers` refuses a vehicle number not in the fleet and ignores organization fields; `PUT /api/manager/drivers/:driverId` refuses a different organization. `PUT /api/vehicle/:vehicleId` refuses `vehicleId`/`serviceType`/`organization` and takes `organizationId` from a super admin only. `POST /api/vehicle/register` now 404s. Web-admin BUSES.md and OPERATIONS.md are updated in the matching web-admin change; the rider and driver apps read `driver.organization` unchanged.
+- **Tests:** updated manager-vehicle-create, vehicle-create-approval, manager-drivers, manager-vehicle-scoping, vehicle-registration, authz-ownership, vehicle-plates, custom-routes; new reconcile-vehicle-organizations.
+- **Docs updated:** ADMIN.md, DRIVER.md, BUSES.md, TESTING_GUIDE rows, TEST_PLAN_INTEGRATION.
+- **Migration:** run `npm run reconcile:vehicle-orgs` (dry run) after deploying and read its report; `--apply` only once the report is agreed. It never touches vehicles it only lists.
+- **Follow-ups / known issues:** a school, university or office vehicle can only take a route of the same service, which most existing routes (PUBLIC) are not.
+
 ## 2026-11-28: Remember me, single-use refresh tokens, revocation (web-admin #143)
 - **Branch:** issue/143-remember-me-sessions
 - **Modules touched:** auth ([AUTH.md](modules/AUTH.md))

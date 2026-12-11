@@ -3,6 +3,7 @@ const app = require('../../src/server');
 const Driver = require('../../src/models/Driver');
 const Vehicle = require('../../src/models/Vehicle');
 const Route = require('../../src/models/Route');
+const Organization = require('../../src/models/Organization');
 const ManagerVehicleRequest = require('../../src/models/ManagerVehicleRequest');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const { createManager, authHeader } = require('./factories');
@@ -18,6 +19,7 @@ let managerAToken, managerAId;
 let managerBToken;
 let routeId;
 let vehicleId, driverId;
+let school;
 
 beforeAll(async () => {
   await connectTestDb();
@@ -45,19 +47,20 @@ beforeAll(async () => {
   const managerB = await createManager({ name: 'Scoping Other' });
   managerBToken = managerB.token;
 
+  school = await Organization.create({ name: `Scoping School ${Date.now()}`, serviceType: 'SCHOOL' });
+
+  // The vehicle on the Vehicles page, then its driver on the Drivers page: the
+  // one way each is created.
+  const numberPlate = `CAB-${9000 + Math.floor(Math.random() * 999)}`;
   const createRes = await request(app).post('/api/manager/vehicle-accounts')
     .set(...authHeader(managerAToken))
-    .send({
-      vehicleId: `SCOPE-VEH-${Date.now()}`,
-      vehicleName: 'Owner Only Bus',
-      numberPlate: `CAB-${9000 + Math.floor(Math.random() * 999)}`,
-      routeId,
-      seatCapacity: 30,
-      driverName: 'Owner Only Driver',
-      password: 'DriverPass1!'
-    });
+    .send({ vehicleName: 'Owner Only Bus', numberPlate, routeId });
   vehicleId = createRes.body.data.vehicle.vehicleId;
-  driverId = createRes.body.data.driver._id;
+
+  const driverRes = await request(app).post('/api/manager/drivers')
+    .set(...authHeader(managerAToken))
+    .send({ name: 'Owner Only Driver', password: 'DriverPass1!', vehicleNumber: numberPlate });
+  driverId = driverRes.body.data._id;
 });
 
 afterAll(async () => {
@@ -100,6 +103,38 @@ describe('Manager per-vehicle endpoint scoping (issue #73)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.vehicleName).toBe('Renamed By Owner');
+  });
+
+  it('PUT /api/manager/vehicles/:vehicleId: 404s an organization change from a non-owning manager', async () => {
+    const res = await request(app).put(`/api/manager/vehicles/${vehicleId}`)
+      .set(...authHeader(managerBToken))
+      .send({ organizationId: String(school._id) });
+
+    expect(res.status).toBe(404);
+    expect((await Vehicle.findOne({ vehicleId }).lean()).organization).toBeNull();
+    expect((await Driver.findById(driverId).lean()).organization).toBeNull();
+  });
+
+  it('PUT /api/manager/vehicles/:vehicleId: refuses an organization whose service the current route does not run', async () => {
+    // The route is PUBLIC; a school vehicle would no longer match it.
+    const res = await request(app).put(`/api/manager/vehicles/${vehicleId}`)
+      .set(...authHeader(managerAToken))
+      .send({ organizationId: String(school._id) });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/change the route first/i);
+    const vehicle = await Vehicle.findOne({ vehicleId }).lean();
+    expect(vehicle.organization).toBeNull();
+    expect(vehicle.serviceType).toBe('PUBLIC');
+  });
+
+  it('PUT /api/manager/vehicles/:vehicleId: ignores a service type an older form still sends', async () => {
+    const res = await request(app).put(`/api/manager/vehicles/${vehicleId}`)
+      .set(...authHeader(managerAToken))
+      .send({ vehicleName: 'Owner Only Bus', serviceType: 'OFFICE' });
+
+    expect(res.status).toBe(200);
+    expect((await Vehicle.findOne({ vehicleId }).lean()).serviceType).toBe('PUBLIC');
   });
 
   it('POST /api/manager/vehicles/:vehicleId/delete-request — 404s and raises no request for a non-owning manager', async () => {

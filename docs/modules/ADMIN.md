@@ -83,6 +83,39 @@ off these responses.
 > changes its password must do the same ([`AUTH.md`](AUTH.md)). See
 > `tests/integration/session-lifetime.test.js`.
 
+> **The vehicle owns the organization; one way to create vehicles and drivers** (2026-12-11).
+> `src/utils/vehicleOrganization.js` holds the rule:
+> - `Vehicle.organization` is the only input. `Vehicle.serviceType` is never chosen on its own:
+>   it is the organization's category, or PUBLIC with none (`serviceTypeFor`).
+> - `Driver.organization` is a **copy** of the organization of the vehicle they drive, or null.
+>   Only `refreshDriverOrganizations` writes it, after any write that moves a vehicle's
+>   organization or driver. The enrollment, roster and messaging readers keep reading the copy.
+> - A manager whose own `serviceType` is not PUBLIC only runs vehicles for their own
+>   `organization`; with no `organizationId` sent they get it by default, any other is a 400.
+>
+> What that means per endpoint:
+> - **`POST /api/manager/vehicle-accounts`** is the one way a vehicle is created. The
+>   `vehicleId` is generated from the plate (`src/utils/vehicleId.js`, `VEH-<plate>-<4>`); a typed
+>   one is ignored. `serviceType` and every driver field are ignored. The body takes
+>   `organizationId` (and optionally `organizationCategory` as a cross-check). A second pending
+>   request is caught by **plate**. Requests now carry `payload.driver: null`.
+> - **`PUT /api/manager/vehicles/:vehicleId`** takes `organizationId` (null for none) instead of
+>   `serviceType`; a `serviceType` an older form still sends is ignored, not refused. An organization
+>   whose service the vehicle's current route does not run is a 400 ("Change the route first").
+> - **`POST /api/manager/drivers`** no longer creates vehicles or organizations: `vehicleNumber`
+>   must name a vehicle already in the fleet (400 "Add it on the Vehicles page first"), and
+>   organization fields are ignored. **`PUT /api/manager/drivers/:driverId`** refuses a different
+>   organization (400) and lets the same one through, for older edit forms.
+> - **`PATCH /api/super-admin/vehicle-requests/:id/review`**, CREATE_VEHICLE_ACCOUNT: a request with
+>   no driver creates the vehicle alone (before this, approval tried to provision a driver from an
+>   empty payload and failed). An older request that still carries a driver provisions it as before.
+>   The service type is taken from the organization, whatever the request stored. DELETE_VEHICLE
+>   approval clears the driver's copy.
+>
+> Data written before this can disagree: `npm run reconcile:vehicle-orgs` (dry run; `--apply` to
+> write, `:sandbox` for the sandbox) fixes service types and drivers' copies and only lists what a
+> person must decide. See `scripts/reconcile-vehicle-organizations.js`.
+
 ## What this doc must cover
 
 Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·

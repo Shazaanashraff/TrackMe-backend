@@ -1,18 +1,16 @@
 const request = require('supertest');
 const app = require('../../src/server');
 const Vehicle = require('../../src/models/Vehicle');
-const Route = require('../../src/models/Route');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
-const { createDriver, createManager } = require('./factories');
+const { createDriver } = require('./factories');
 
-// POST /api/vehicle/register (a driver self-registering their vehicle) had zero
-// test coverage despite TEST_PLAN_INTEGRATION.md claiming otherwise (issue #18).
-// Also covers GET /api/vehicle/list/all?serviceType= filtering, which had none.
+// POST /api/vehicle/register let a driver register a vehicle themselves. The
+// Driver App dropped that screen on 2026-10-06, and on 2026-12-11 the endpoint
+// went too: a vehicle is only created on the manager's Vehicles page
+// (manager-vehicle-create.test.js), with a generated ID and its service type
+// taken from its organization. Also covers GET /api/vehicle/list/all?serviceType=.
 
 let driverToken;
-let managerToken;
-let routeId;
-let schoolRouteId;
 
 beforeAll(async () => {
   await connectTestDb();
@@ -20,31 +18,6 @@ beforeAll(async () => {
   process.env.NODE_ENV = 'test';
 
   ({ token: driverToken } = await createDriver({ name: 'Reg Driver' }));
-  ({ token: managerToken } = await createManager({ name: 'Reg Manager' }));
-
-  const route = await Route.create({
-    routeId: `VEHREG-R-${Date.now()}`,
-    routeName: 'Registration Route',
-    source: 'Colombo',
-    destination: 'Galle',
-    distance: 116,
-    fare: 200,
-    estimatedTime: 90,
-    serviceType: 'PUBLIC'
-  });
-  routeId = route.routeId;
-
-  const schoolRoute = await Route.create({
-    routeId: `VEHREG-SR-${Date.now()}`,
-    routeName: 'Registration School Route',
-    source: 'Colombo',
-    destination: 'Nugegoda',
-    distance: 12,
-    fare: 50,
-    estimatedTime: 30,
-    serviceType: 'SCHOOL'
-  });
-  schoolRouteId = schoolRoute.routeId;
 });
 
 afterAll(async () => {
@@ -52,110 +25,36 @@ afterAll(async () => {
   await closeTestDb();
 });
 
-let seq = 0;
-const vehiclePayload = (overrides = {}) => ({
-  vehicleId: `VEHREG-${Date.now()}-${seq++}`,
-  vehicleName: 'Registered Shuttle',
-  registrationNumber: `REG-${Date.now()}-${seq}`,
-  numberPlate: `CAB-${1000 + seq}`,
-  routeId,
-  seatCapacity: 40,
-  ...overrides
-});
-
-describe('POST /api/vehicle/register', () => {
-  it('registers a vehicle when called by a driver', async () => {
-    const body = vehiclePayload();
+describe('POST /api/vehicle/register (removed)', () => {
+  it('no longer exists, and creates nothing', async () => {
     const res = await request(app).post('/api/vehicle/register')
       .set('Authorization', `Bearer ${driverToken}`)
-      .send(body);
+      .send({
+        vehicleId: 'SELF-REG-1',
+        vehicleName: 'Self Registered',
+        registrationNumber: 'REG-SELF-1',
+        numberPlate: 'CAB-4455',
+        routeId: 'R-1'
+      });
 
-    expect(res.status).toBe(201);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data.vehicleId).toBe(body.vehicleId);
-    expect(res.body.data.serviceType).toBe('PUBLIC');
-
-    const stored = await Vehicle.findOne({ vehicleId: body.vehicleId });
-    expect(stored).not.toBeNull();
-    expect(String(stored.driverId)).toBeTruthy();
-  });
-
-  it('refuses a non-driver caller', async () => {
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${managerToken}`)
-      .send(vehiclePayload());
-
-    expect(res.status).toBe(403);
-  });
-
-  it('refuses an unauthenticated caller', async () => {
-    const res = await request(app).post('/api/vehicle/register').send(vehiclePayload());
-
-    expect(res.status).toBe(401);
-  });
-
-  it('rejects a duplicate vehicleId', async () => {
-    const body = vehiclePayload();
-    const first = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`).send(body);
-    expect(first.status).toBe(201);
-
-    const again = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send({ ...vehiclePayload(), vehicleId: body.vehicleId });
-    expect(again.status).toBe(400);
-    expect(again.body.message).toMatch(/already registered/i);
-  });
-
-  it('rejects a numberPlate already on another vehicle', async () => {
-    const body = vehiclePayload();
-    const first = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`).send(body);
-    expect(first.status).toBe(201);
-
-    const again = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send(vehiclePayload({ numberPlate: body.numberPlate }));
-    expect(again.status).toBeGreaterThanOrEqual(400);
-  });
-
-  it('rejects an unknown routeId', async () => {
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send(vehiclePayload({ routeId: 'NO-SUCH-ROUTE' }));
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/invalid route/i);
-  });
-
-  it('rejects a serviceType that does not match the route', async () => {
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send(vehiclePayload({ routeId: schoolRouteId, serviceType: 'OFFICE' }));
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/service type must match route/i);
-  });
-
-  it.each([
-    ['missing vehicleName', { vehicleName: '' }],
-    ['missing registrationNumber', { registrationNumber: '' }],
-    ['seatCapacity out of range', { seatCapacity: 500 }],
-    ['malformed numberPlate', { numberPlate: 'NOT-A-PLATE' }]
-  ])('rejects %s', async (_label, overrides) => {
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send(vehiclePayload(overrides));
-
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
+    expect(await Vehicle.exists({ vehicleId: 'SELF-REG-1' })).toBeNull();
   });
 });
 
 describe('GET /api/vehicle/list/all?serviceType=', () => {
   beforeAll(async () => {
-    await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverToken}`)
-      .send(vehiclePayload({ routeId: schoolRouteId, serviceType: 'SCHOOL' }));
+    const stamp = Date.now();
+    await Vehicle.create([
+      {
+        vehicleId: `LIST-SCHOOL-${stamp}`, vehicleName: 'School Shuttle',
+        registrationNumber: `REG-LS-${stamp}`, numberPlate: 'CAB-1101', serviceType: 'SCHOOL'
+      },
+      {
+        vehicleId: `LIST-PUBLIC-${stamp}`, vehicleName: 'Public Shuttle',
+        registrationNumber: `REG-LP-${stamp}`, numberPlate: 'CAB-1102', serviceType: 'PUBLIC'
+      }
+    ]);
   });
 
   it('filters vehicles by serviceType', async () => {
@@ -170,6 +69,6 @@ describe('GET /api/vehicle/list/all?serviceType=', () => {
     const res = await request(app).get('/api/vehicle/list/all?serviceType=NOT_A_TYPE');
 
     expect(res.status).toBe(200);
-    expect(res.body.data.length).toBeGreaterThan(0);
+    expect(res.body.data.length).toBeGreaterThan(1);
   });
 });

@@ -9,6 +9,7 @@ const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
 const Identity = require('../models/Identity');
 const { createProvisionalRoute } = require('../utils/customRoute');
+const { serviceTypeFor, refreshDriverOrganizations } = require('../utils/vehicleOrganization');
 const {
   findIdentityByEmail,
   findProfilesForIdentity,
@@ -972,14 +973,31 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         vehiclePayload.registrationNumber = `AUTO-${vehiclePayload.vehicleId}`;
       }
 
+      // The service type follows from the organization, whatever the request
+      // stored (utils/vehicleOrganization.js).
+      const vehicleOrganization = vehiclePayload.organization
+        ? await Organization.findOne({ _id: vehiclePayload.organization, isDeleted: false }).select('serviceType').lean()
+        : null;
+      if (vehiclePayload.organization && !vehicleOrganization) {
+        await releaseClaim();
+        return res.status(400).json({ success: false, message: 'Cannot approve request: organization no longer exists' });
+      }
+      vehiclePayload.organization = vehicleOrganization ? vehicleOrganization._id : null;
+      vehiclePayload.serviceType = serviceTypeFor(vehicleOrganization);
+
       // A custom-route vehicle has no route yet: its provisional route is created
       // below, at approval, so a rejected request leaves no orphan route behind.
+      // A route is optional on the form, so only one that was named is checked.
       const wantsCustomRoute = requestDoc.payload?.routeMode === 'CUSTOM';
-      if (!wantsCustomRoute) {
+      if (!wantsCustomRoute && vehiclePayload.routeId) {
         const route = await Route.findOne({ routeId: vehiclePayload.routeId, isDeleted: false });
         if (!route) {
           await releaseClaim();
           return res.status(400).json({ success: false, message: 'Cannot approve request: route no longer exists' });
+        }
+        if (route.serviceType && route.serviceType !== vehiclePayload.serviceType) {
+          await releaseClaim();
+          return res.status(400).json({ success: false, message: 'Cannot approve request: the route is for a different service' });
         }
       }
 
@@ -996,6 +1014,11 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         return res.status(409).json({ success: false, message: 'Cannot approve request: vehicle already exists' });
       }
 
+      // The Add Vehicle form sends no driver (drivers are added on the Drivers
+      // page), so a request without one just creates the vehicle. Requests raised
+      // before that change may still carry one, and are provisioned as before.
+      const wantsDriver = Boolean(String(driverPayload.name || '').trim());
+      let driver = null;
       const driverEmail = String(driverPayload.email || '').toLowerCase();
       const driverFields = {
         name: driverPayload.name,
@@ -1006,14 +1029,16 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         isEmailVerified: true,
         // Without this, an approved driver never shows up in the requesting
         // manager's own directory — it belongs to nobody.
-        managerId: requestDoc.managerId
+        managerId: requestDoc.managerId,
+        // A copy of the vehicle's, as everywhere (utils/vehicleOrganization.js).
+        organization: vehiclePayload.organization || null
       };
 
       // An email already on a driver may only be reused when that driver
       // belongs to the manager who requested this vehicle. Reusing anybody
       // else's would hand their account over, since the request carries a new
       // password.
-      if (driverEmail) {
+      if (wantsDriver && driverEmail) {
         const existingDriverAccount = await Driver.findOne({ email: driverEmail });
         if (existingDriverAccount
           && String(existingDriverAccount.managerId || '') !== String(requestDoc.managerId)) {
@@ -1025,10 +1050,11 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         }
       }
 
-      const existingIdentity = await findIdentityByEmail(driverEmail);
-      let driver;
+      const existingIdentity = wantsDriver ? await findIdentityByEmail(driverEmail) : null;
 
-      if (!existingIdentity) {
+      if (!wantsDriver) {
+        // Nothing to provision: the vehicle waits for a driver from the Drivers page.
+      } else if (!existingIdentity) {
         // Nobody owns this email yet — create the login provisionally so the password
         // the manager supplied stands until the driver first signs in.
         ({ doc: driver } = await createIdentityWithProfile({
@@ -1088,7 +1114,7 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         await Vehicle.create({
           ...vehiclePayload,
           managerId: requestDoc.managerId,
-          driverId: driver._id,
+          driverId: driver ? driver._id : null,
           isActive: true,
           isDeleted: false
         });
@@ -1096,6 +1122,7 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         if (provisionalRoute) await Route.deleteOne({ _id: provisionalRoute._id });
         throw createError;
       }
+      if (driver) await refreshDriverOrganizations([driver._id]);
     }
 
     if (requestDoc.type === 'DELETE_VEHICLE') {
@@ -1115,6 +1142,8 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         await Driver.findByIdAndUpdate(vehicle.driverId, {
           $set: { isActive: false, 'refreshToken.tokenHash': null, 'refreshToken.expiresAt': null }
         });
+        // With the vehicle gone, so is the organization they had through it.
+        await refreshDriverOrganizations([vehicle.driverId]);
       }
     }
 

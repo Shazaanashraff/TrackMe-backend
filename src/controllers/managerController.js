@@ -5,24 +5,23 @@ const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
 const Route = require('../models/Route');
 const Organization = require('../models/Organization');
 const Driver = require('../models/Driver');
-const { isEmailRegistered } = require('../utils/accountRegistry');
 const { formatPlate, isValidPlate, PLATE_FORMAT_MESSAGE } = require('../utils/numberPlate');
-const { isValidPhone, PHONE_FORMAT_MESSAGE } = require('../utils/phoneNumber');
-const { generateUniqueDriverCode } = require('../utils/driverCode');
-const { ensureDriverEnrollmentKey } = require('../utils/enrollmentKey');
 const { plateConflict } = require('../utils/vehiclePlateGuard');
 const { createProvisionalRoute } = require('../utils/customRoute');
+const { generateVehicleId } = require('../utils/vehicleId');
+const { resolveVehicleOrganization, refreshDriverOrganizations } = require('../utils/vehicleOrganization');
 
-const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VEHICLE_TYPES = ['AC', 'NON-AC', 'DELUXE', 'SLEEPER'];
 
+// No `serviceType`: it follows from the organization (utils/vehicleOrganization.js).
+// `organizationCategory` only rides along with `organizationId` as a cross-check.
 const MANAGER_EDITABLE_FIELDS = [
   'vehicleName',
   'numberPlate',
   'registrationNumber',
   'vehicleType',
-  'serviceType',
+  'organizationId',
+  'organizationCategory',
   'bookingEnabled',
   'routeId',
   'isActive',
@@ -204,7 +203,10 @@ exports.updateManagerVehicle = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Vehicle not found for this manager' });
     }
 
-    const incomingKeys = Object.keys(req.body || {});
+    // An older edit form still sends the service type it was opened with, on
+    // every save. It is ignored rather than refused, so those saves keep working:
+    // the organization decides the service type.
+    const incomingKeys = Object.keys(req.body || {}).filter((key) => key !== 'serviceType');
     const blockedKey = incomingKeys.find((key) => !MANAGER_EDITABLE_FIELDS.includes(key));
     if (blockedKey) {
       return res.status(400).json({
@@ -224,12 +226,22 @@ exports.updateManagerVehicle = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'No editable fields provided' });
     }
 
-    if (updateData.serviceType) {
-      updateData.serviceType = String(updateData.serviceType).toUpperCase();
-      if (!SERVICE_TYPES.includes(updateData.serviceType)) {
-        return res.status(400).json({ success: false, message: 'Invalid service type' });
+    // The organization is the vehicle's one category input; the service type
+    // follows from it, and its driver's copy follows it below.
+    const changingOrganization = updateData.organizationId !== undefined;
+    if (changingOrganization) {
+      const org = await resolveVehicleOrganization({
+        organizationId: updateData.organizationId || null,
+        organizationCategory: updateData.organizationCategory
+      }, req.user);
+      if (org.error) {
+        return res.status(org.error.status).json({ success: false, message: org.error.message });
       }
+      updateData.organization = org.organizationId;
+      updateData.serviceType = org.serviceType;
     }
+    delete updateData.organizationId;
+    delete updateData.organizationCategory;
 
     if (updateData.vehicleType) {
       updateData.vehicleType = String(updateData.vehicleType).toUpperCase();
@@ -278,6 +290,18 @@ exports.updateManagerVehicle = async (req, res, next) => {
           message: 'Vehicle service type must match route service type'
         });
       }
+    } else if (changingOrganization && updateData.serviceType !== vehicle.serviceType && vehicle.routeId) {
+      // A new organization can mean a new service type, which the route the
+      // vehicle already runs has to match too.
+      const currentRoute = await Route.findOne({ routeId: vehicle.routeId, isDeleted: false })
+        .select('serviceType')
+        .lean();
+      if (currentRoute?.serviceType && currentRoute.serviceType !== updateData.serviceType) {
+        return res.status(400).json({
+          success: false,
+          message: 'This vehicle\'s route is for a different service. Change the route first.'
+        });
+      }
     }
 
     const before = {
@@ -285,6 +309,7 @@ exports.updateManagerVehicle = async (req, res, next) => {
       numberPlate: vehicle.numberPlate,
       registrationNumber: vehicle.registrationNumber,
       vehicleType: vehicle.vehicleType,
+      organization: vehicle.organization ? String(vehicle.organization) : null,
       serviceType: vehicle.serviceType,
       bookingEnabled: vehicle.bookingEnabled,
       routeId: vehicle.routeId,
@@ -298,6 +323,7 @@ exports.updateManagerVehicle = async (req, res, next) => {
     }
     Object.assign(vehicle, updateData);
     await vehicle.save();
+    if (changingOrganization) await refreshDriverOrganizations([vehicle.driverId]);
 
     await writeAuditLog({
       managerId: req.user._id,
@@ -332,62 +358,31 @@ exports.updateManagerVehicle = async (req, res, next) => {
   }
 };
 
-// A vehicle carries the same organization as the drivers who drive it. The id
-// is enough on its own; the category is only used to catch a mismatch, since
-// the form offers both.
-async function resolveVehicleOrganization(body) {
-  const { organizationId, organizationCategory } = body || {};
-  if (!organizationId) return { organizationId: null, serviceType: null };
-
-  const organization = await Organization.findOne({
-    _id: organizationId,
-    isDeleted: false
-  }).lean();
-  if (!organization) {
-    return { error: { status: 400, message: 'Organization not found' } };
-  }
-
-  if (organizationCategory
-    && String(organizationCategory).toUpperCase() !== organization.serviceType) {
-    return {
-      error: { status: 400, message: 'Organization does not match the selected category' }
-    };
-  }
-
-  return { organizationId: organization._id, serviceType: organization.serviceType };
-}
-
 // A manager's first vehicle is created outright, so a new manager is never
 // stuck with an empty fleet and no way to fill it. Every vehicle after that
 // raises a request for a super admin to approve instead (see the bootstrap
 // check below) — vehicles are what the rest of the system sees, so a super
 // admin signs off on growing the fleet past the first one.
+//
+// This is the one way a vehicle comes into being. Its ID is generated, its
+// service type follows from its organization (see utils/vehicleOrganization.js),
+// and it carries no driver: drivers are added on the Drivers page and pick a
+// vehicle there. Driver fields an older client still sends are ignored.
 exports.createManagerVehicle = async (req, res, next) => {
   try {
     const {
-      vehicleId,
       vehicleName,
       numberPlate,
       routeId,
       routeMode,
       vehicleType,
-      serviceType,
       bookingEnabled,
-      driverName,
-      driverEmail,
-      driverPhoneNumber,
-      driverNicNumber,
-      driverLicenseCardNumber,
-      password,
       reason
     } = req.body;
 
-    const normalizedVehicleId = String(vehicleId || '').trim();
     // Canonical, so "PF- 2327" and "pf2327" are the same plate on the way in.
     const normalizedNumberPlate = formatPlate(numberPlate) || String(numberPlate || '').trim().toUpperCase();
-    const normalizedReg = String(req.body?.registrationNumber || `AUTO-${normalizedVehicleId}`).trim();
     const normalizedRouteId = String(routeId || '').trim();
-    const normalizedEmail = String(driverEmail || '').trim().toLowerCase();
     // CUSTOM = the driver records the route over their first rides; the route is
     // created for them, so naming an existing one as well makes no sense.
     const wantsCustomRoute = String(routeMode || '').toUpperCase() === 'CUSTOM';
@@ -398,40 +393,12 @@ exports.createManagerVehicle = async (req, res, next) => {
       });
     }
 
-    // A vehicle may be added to the fleet on its own and given a driver later,
-    // so the driver half of this form is optional. Naming a driver still means
-    // giving them a password.
-    const wantsDriver = Boolean(String(driverName || '').trim());
-
-    if (!normalizedVehicleId || !normalizedNumberPlate) {
-      return res.status(400).json({
-        success: false,
-        message: 'vehicleId and numberPlate are required'
-      });
-    }
-
-    if (wantsDriver && !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'A driver needs a password'
-      });
-    }
-
-    if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
-      return res.status(400).json({ success: false, message: 'Enter a valid email address' });
-    }
-
-    if (password && String(password).length < 8) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
+    if (!normalizedNumberPlate) {
+      return res.status(400).json({ success: false, message: 'A number plate is required' });
     }
 
     if (!isValidPlate(normalizedNumberPlate)) {
       return res.status(400).json({ success: false, message: PLATE_FORMAT_MESSAGE });
-    }
-
-    const normalizedDriverPhone = String(driverPhoneNumber || '').trim();
-    if (normalizedDriverPhone && !isValidPhone(normalizedDriverPhone)) {
-      return res.status(400).json({ success: false, message: PHONE_FORMAT_MESSAGE });
     }
 
     // The plate is checked on its own so the manager is told which vehicle
@@ -439,41 +406,6 @@ exports.createManagerVehicle = async (req, res, next) => {
     const conflict = await plateConflict(normalizedNumberPlate, { managerId: req.user._id });
     if (conflict) {
       return res.status(conflict.status).json({ success: false, message: conflict.message });
-    }
-
-    const existingVehicle = await Vehicle.findOne({
-      $or: [{ vehicleId: normalizedVehicleId }, { registrationNumber: normalizedReg }],
-      isDeleted: false
-    });
-    if (existingVehicle) {
-      return res.status(409).json({
-        success: false,
-        message: 'Vehicle ID or registration number already exists'
-      });
-    }
-
-    // An email already on a driver may only be reused when that driver belongs
-    // to this manager. Reusing anybody else's would hand their account over,
-    // since the request carries a new password.
-    let driver = null;
-    let reusedExistingDriver = false;
-    if (wantsDriver && normalizedEmail) {
-      const existingDriverAccount = await Driver.findOne({ email: normalizedEmail });
-      if (existingDriverAccount) {
-        if (String(existingDriverAccount.managerId || '') !== String(req.user._id)) {
-          return res.status(409).json({
-            success: false,
-            message: 'A driver with this email already exists'
-          });
-        }
-        driver = existingDriverAccount;
-        reusedExistingDriver = true;
-      } else if (await isEmailRegistered(normalizedEmail)) {
-        return res.status(409).json({
-          success: false,
-          message: 'That email belongs to a super-admin account and cannot be used for a bus account'
-        });
-      }
     }
 
     // A route can be attached later, so it is only checked when one is given.
@@ -492,17 +424,11 @@ exports.createManagerVehicle = async (req, res, next) => {
       }
     }
 
-    const org = await resolveVehicleOrganization(req.body);
+    const org = await resolveVehicleOrganization(req.body, req.user);
     if (org.error) {
       return res.status(org.error.status).json({ success: false, message: org.error.message });
     }
-
-    const normalizedServiceType = String(
-      serviceType || org.serviceType || route?.serviceType || 'PUBLIC'
-    ).toUpperCase();
-    if (!SERVICE_TYPES.includes(normalizedServiceType)) {
-      return res.status(400).json({ success: false, message: 'Invalid service type' });
-    }
+    const normalizedServiceType = org.serviceType;
 
     if (route?.serviceType && route.serviceType !== normalizedServiceType) {
       return res.status(400).json({
@@ -524,19 +450,25 @@ exports.createManagerVehicle = async (req, res, next) => {
     const isBootstrapVehicle = existingVehicleCount === 0;
 
     if (!isBootstrapVehicle) {
+      // The plate is what the manager typed, so it is what a repeat looks like.
       const existingPendingCreate = await ManagerVehicleRequest.findOne({
         managerId: req.user._id,
-        vehicleId: normalizedVehicleId,
         type: 'CREATE_VEHICLE_ACCOUNT',
-        status: 'PENDING'
+        status: 'PENDING',
+        'payload.vehicle.numberPlate': normalizedNumberPlate
       });
       if (existingPendingCreate) {
         return res.status(409).json({
           success: false,
-          message: 'A pending creation request already exists for this vehicle'
+          message: `A request to add ${normalizedNumberPlate} is already waiting for approval`
         });
       }
+    }
 
+    const normalizedVehicleId = await generateVehicleId(normalizedNumberPlate);
+    const normalizedReg = String(req.body?.registrationNumber || `AUTO-${normalizedVehicleId}`).trim();
+
+    if (!isBootstrapVehicle) {
       const requestDoc = await ManagerVehicleRequest.create({
         type: 'CREATE_VEHICLE_ACCOUNT',
         managerId: req.user._id,
@@ -555,16 +487,7 @@ exports.createManagerVehicle = async (req, res, next) => {
             bookingEnabled: bookingEnabled !== undefined ? Boolean(bookingEnabled) : true,
             organization: org.organizationId
           },
-          driver: wantsDriver
-            ? {
-              name: String(driverName).trim(),
-              ...(normalizedEmail ? { email: normalizedEmail } : {}),
-              phoneNumber: normalizedDriverPhone,
-              nicNumber: String(driverNicNumber || '').trim(),
-              licenseCardNumber: String(driverLicenseCardNumber || '').trim(),
-              password
-            }
-            : null
+          driver: null
         }
       });
 
@@ -583,34 +506,6 @@ exports.createManagerVehicle = async (req, res, next) => {
         message: 'Vehicle creation request submitted for super admin approval',
         data: requestDoc
       });
-    }
-
-    if (wantsDriver) {
-      const driverFields = {
-        name: String(driverName).trim(),
-        phoneNumber: normalizedDriverPhone,
-        nicNumber: String(driverNicNumber || '').trim(),
-        licenseCardNumber: String(driverLicenseCardNumber || '').trim(),
-        password,
-        isActive: true,
-        isEmailVerified: true,
-        managerId: req.user._id,
-        organization: org.organizationId
-      };
-
-      if (driver) {
-        Object.assign(driver, driverFields);
-        if (!driver.driverCode) driver.driverCode = await generateUniqueDriverCode(Driver);
-        await driver.save();
-      } else {
-        driver = await Driver.create({
-          ...driverFields,
-          // Left off entirely rather than stored blank, so the sparse unique index
-          // does not treat two email-less drivers as duplicates.
-          ...(normalizedEmail ? { email: normalizedEmail } : {}),
-          driverCode: await generateUniqueDriverCode(Driver)
-        });
-      }
     }
 
     // The provisional route a custom-route vehicle records onto. Created only now,
@@ -640,19 +535,14 @@ exports.createManagerVehicle = async (req, res, next) => {
         organization: org.organizationId,
         bookingEnabled: bookingEnabled !== undefined ? Boolean(bookingEnabled) : true,
         managerId: req.user._id,
-        driverId: driver ? driver._id : null,
+        driverId: null,
         isActive: true,
         isDeleted: false
       });
     } catch (error) {
-      // A driver with no vehicle is a half-provisioned account nobody asked
-      // for, so a brand new one goes back if the vehicle will not save.
-      if (driver && !reusedExistingDriver) await Driver.deleteOne({ _id: driver._id });
       if (provisionalRoute) await Route.deleteOne({ _id: provisionalRoute._id });
       throw error;
     }
-
-    const enrollmentKey = driver ? await ensureDriverEnrollmentKey(driver._id) : null;
 
     await writeAuditLog({
       managerId: req.user._id,
@@ -664,26 +554,16 @@ exports.createManagerVehicle = async (req, res, next) => {
       metadata: {
         vehicleId: normalizedVehicleId,
         routeId: vehicleRouteId,
-        driverId: driver ? String(driver._id) : null,
+        driverId: null,
         reason: String(reason || '').trim()
       }
     });
 
     return res.status(201).json({
       success: true,
-      message: driver ? 'Vehicle created' : 'Vehicle created. Add a driver to put it on the road.',
-      data: {
-        vehicle,
-        driver: driver
-          ? {
-            _id: driver._id,
-            name: driver.name,
-            email: driver.email || '',
-            driverCode: driver.driverCode || null
-          }
-          : null
-      },
-      enrollmentKey
+      message: 'Vehicle created. Add a driver to put it on the road.',
+      data: { vehicle, driver: null },
+      enrollmentKey: null
     });
   } catch (error) {
     next(error);

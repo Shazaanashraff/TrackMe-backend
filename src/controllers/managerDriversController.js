@@ -20,15 +20,14 @@ const {
   isRecoveryEnabled
 } = require('../utils/recoverablePassword');
 const { writeAuditLog } = require('../utils/managerAudit');
-const { formatPlate, plateMatches } = require('../utils/numberPlate');
-const { plateConflict } = require('../utils/vehiclePlateGuard');
+const { plateMatches } = require('../utils/numberPlate');
 const { isValidPhone, PHONE_FORMAT_MESSAGE } = require('../utils/phoneNumber');
 const {
   createOrganization,
-  isOrgServiceType,
   listOrganizations,
   publicOrganization
 } = require('../utils/organizations');
+const { refreshDriverOrganizations } = require('../utils/vehicleOrganization');
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -62,44 +61,6 @@ const isSetupComplete = (driver, vehicle) => Boolean(driver.phoneNumber && vehic
 const findOwnedDriver = (managerId, driverId) =>
   Driver.findOne({ _id: driverId, managerId });
 
-// The form offers "choose existing" or "create new" in one step, so the request
-// may carry either an id or a name + category. Resolves to { organizationId }
-// or { error: { status, message } }.
-async function resolveOrganization(body, actorId) {
-  const { organizationId, organizationName, organizationCategory } = body || {};
-
-  if (organizationId) {
-    const organization = await Organization.findOne({
-      _id: organizationId,
-      isDeleted: false
-    }).lean();
-    if (!organization) {
-      return { error: { status: 400, message: 'Organization not found' } };
-    }
-    return { organizationId: organization._id };
-  }
-
-  const name = String(organizationName || '').trim();
-  if (!name) return { organizationId: null };
-
-  if (!isOrgServiceType(organizationCategory)) {
-    return {
-      error: {
-        status: 400,
-        message: 'Choose a category (school, university, or office) for the new organization'
-      }
-    };
-  }
-
-  const result = await createOrganization({
-    name,
-    serviceType: organizationCategory,
-    createdBy: actorId
-  });
-  if (result.error) return { error: result.error };
-  return { organizationId: result.organization._id };
-}
-
 // "Vehicle number" on the form is whatever the manager calls the bus: its
 // vehicle ID or its number plate.
 async function findManagerVehicleByNumber(managerId, vehicleNumber) {
@@ -124,36 +85,8 @@ async function findManagerVehicleByNumber(managerId, vehicleNumber) {
   return fleet.find((vehicle) => plateMatches(vehicle.numberPlate, value)) || null;
 }
 
-// A vehicle ID that reads back to a person. Derived from the plate, which is
-// already unique among live vehicles, with a short random tail so a plate that
-// belonged to a deleted vehicle does not collide.
-const vehicleIdFromPlate = (plate) =>
-  `VEH-${plate.replace(/[^A-Z0-9]/g, '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
-// A manager naming a bus that is not in the fleet yet means they are adding it,
-// not making a mistake. Only a number plate can start one: a vehicle needs a
-// plate, and a bare vehicle ID gives us nothing to put there.
-//
-// Route and seat capacity are left for the Vehicles page. The vehicle is named
-// after its plate, which the manager can rename there too.
-async function createVehicleForDriver({ managerId, plate, organizationId, serviceType }) {
-  const vehicleId = vehicleIdFromPlate(plate);
-
-  return Vehicle.create({
-    vehicleId,
-    vehicleName: plate,
-    numberPlate: plate,
-    registrationNumber: `AUTO-${vehicleId}`,
-    managerId,
-    organization: organizationId || null,
-    serviceType: serviceType || 'PUBLIC',
-    isActive: true,
-    isDeleted: false
-  });
-}
-
-// Managers pick (or add) the school/university/office a driver serves while
-// creating them, so they get the same organization list the super admin has.
+// Managers pick (or add) the school/university/office a vehicle serves while
+// creating or editing it, so they get the same organization list the super admin has.
 exports.getOrganizationsForManager = async (req, res, next) => {
   try {
     const organizations = await listOrganizations(req.query.serviceType);
@@ -296,60 +229,19 @@ exports.createManagerDriver = async (req, res, next) => {
       });
     }
 
-    const org = await resolveOrganization(req.body, req.user._id);
-    if (org.error) {
-      return res.status(org.error.status).json({ success: false, message: org.error.message });
-    }
-
     // Resolved before the driver exists, so a vehicle number that cannot be
-    // used fails without leaving a half-provisioned account behind.
+    // used fails without leaving a half-provisioned account behind. Vehicles are
+    // only ever added on the Vehicles page (with its approval rule), so this
+    // picks one from the fleet and never creates one.
     const requestedVehicleNumber = String(vehicleNumber || '').trim();
     let vehicle = null;
-    let vehicleWasCreated = false;
     if (requestedVehicleNumber) {
       vehicle = await findManagerVehicleByNumber(req.user._id, requestedVehicleNumber);
-
       if (!vehicle) {
-        // Not in the fleet: a plate is enough to add it, a bare vehicle ID is
-        // not, since there would be no plate to put on the new vehicle.
-        const plate = formatPlate(requestedVehicleNumber);
-        if (!plate) {
-          return res.status(400).json({
-            success: false,
-            message: `No vehicle numbered ${requestedVehicleNumber} in your fleet. `
-              + 'Enter a number plate to add it, or pick one from the Vehicles page.'
-          });
-        }
-
-        // Said plainly before the unique index says it in its own way.
-        const conflict = await plateConflict(plate, { managerId: req.user._id });
-        if (conflict) {
-          return res.status(conflict.status).json({ success: false, message: conflict.message });
-        }
-
-        const organizationForVehicle = org.organizationId
-          ? await Organization.findById(org.organizationId).select('serviceType').lean()
-          : null;
-
-        try {
-          vehicle = await createVehicleForDriver({
-            managerId: req.user._id,
-            plate,
-            organizationId: org.organizationId,
-            serviceType: organizationForVehicle?.serviceType || 'PUBLIC'
-          });
-          vehicleWasCreated = true;
-        } catch (error) {
-          // The plate is unique across every vehicle, deleted ones included, so
-          // it can be taken by a bus this manager cannot see.
-          if (error?.code === 11000) {
-            return res.status(409).json({
-              success: false,
-              message: `Number plate ${plate} already belongs to another vehicle`
-            });
-          }
-          throw error;
-        }
+        return res.status(400).json({
+          success: false,
+          message: `No vehicle numbered ${requestedVehicleNumber} in your fleet. Add it on the Vehicles page first.`
+        });
       }
     }
 
@@ -363,7 +255,9 @@ exports.createManagerDriver = async (req, res, next) => {
       // Readable copy for the manager's "view password" action. Null when the
       // feature is off — see utils/recoverablePassword.js.
       passwordRecoverable: encryptPassword(password),
-      organization: org.organizationId,
+      // A copy of the vehicle's organization, set by refreshDriverOrganizations
+      // once the vehicle is theirs; never chosen for the driver directly.
+      organization: null,
       phoneNumber: normalizedPhone,
       nicNumber: String(nicNumber || '').trim(),
       licenseCardNumber: String(licenseCardNumber || '').trim(),
@@ -385,33 +279,34 @@ exports.createManagerDriver = async (req, res, next) => {
       enrollmentKey = await ensureDriverEnrollmentKey(driver._id);
     } catch (error) {
       await Driver.deleteOne({ _id: driver._id });
-      if (vehicleWasCreated) await Vehicle.deleteOne({ _id: vehicle._id });
       throw error;
     }
 
     // Taking on a vehicle that already had a driver moves it off them, which
-    // the response says plainly. A vehicle sitting unassigned, or one just
-    // created here, has nobody to take it from.
+    // the response says plainly. A vehicle sitting unassigned has nobody to
+    // take it from.
     let reassignedFrom = null;
     if (vehicle) {
       const previousDriverId = vehicle.driverId;
       vehicle.driverId = driver._id;
       await vehicle.save();
+      // The new driver takes the vehicle's organization; the one it came from
+      // keeps whatever their remaining vehicle says, or none.
+      await refreshDriverOrganizations([driver._id, previousDriverId]);
+      driver.organization = vehicle.organization || null;
       if (previousDriverId && String(previousDriverId) !== String(driver._id)) {
         const previous = await Driver.findById(previousDriverId).select('name').lean();
         reassignedFrom = previous?.name || null;
       }
     }
 
-    const organization = org.organizationId
-      ? await Organization.findById(org.organizationId).select('name serviceType').lean()
+    const organization = driver.organization
+      ? await Organization.findById(driver.organization).select('name serviceType').lean()
       : null;
 
     let message = 'Driver created successfully';
     if (reassignedFrom) {
-      message = `Driver created. Vehicle ${vehicle.vehicleId} moved from ${reassignedFrom}.`;
-    } else if (vehicleWasCreated) {
-      message = `Driver created, along with vehicle ${vehicle.numberPlate}.`;
+      message = `Driver created. Vehicle ${vehicle.numberPlate || vehicle.vehicleId} moved from ${reassignedFrom}.`;
     }
 
     return res.status(201).json({
@@ -460,13 +355,21 @@ exports.updateManagerDriver = async (req, res, next) => {
       }
     }
 
-    if (req.body.organizationId !== undefined
-      || req.body.organizationName !== undefined) {
-      const org = await resolveOrganization(req.body, req.user._id);
-      if (org.error) {
-        return res.status(org.error.status).json({ success: false, message: org.error.message });
-      }
-      driver.organization = org.organizationId;
+    // A driver's organization is their vehicle's (utils/vehicleOrganization.js),
+    // so it is changed on the vehicle, never here. An older edit form still sends
+    // the organization it was opened with; that is let through as long as it is
+    // not an attempt to change it.
+    const sentOrganizationId = req.body.organizationId === undefined
+      ? undefined
+      : String(req.body.organizationId || '');
+    const changesOrganization = (sentOrganizationId !== undefined
+        && sentOrganizationId !== String(driver.organization || ''))
+      || Boolean(String(req.body.organizationName || '').trim());
+    if (changesOrganization) {
+      return res.status(400).json({
+        success: false,
+        message: 'A driver\'s organization comes from their vehicle. Change it on the Vehicles page.'
+      });
     }
 
     if (name !== undefined) driver.name = String(name).trim();

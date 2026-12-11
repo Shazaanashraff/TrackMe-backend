@@ -3,6 +3,7 @@ const app = require('../../src/server');
 const Driver = require('../../src/models/Driver');
 const Vehicle = require('../../src/models/Vehicle');
 const Route = require('../../src/models/Route');
+const Organization = require('../../src/models/Organization');
 const ManagerVehicleRequest = require('../../src/models/ManagerVehicleRequest');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const { createManager, createSuperAdmin, authHeader } = require('./factories');
@@ -16,6 +17,10 @@ const { createManager, createSuperAdmin, authHeader } = require('./factories');
 // bugs fixed here as part of wiring it up: an approved driver got no managerId
 // (invisible in the manager's own directory), and an email already on another
 // manager's driver could be reused with a new password (account hijack).
+//
+// Since 2026-12-11 a request carries no driver (drivers are added on the Drivers
+// page) and its vehicle ID is generated; approving one with no driver creates
+// the vehicle alone.
 
 let superAdminToken;
 let routeId;
@@ -47,7 +52,6 @@ afterAll(async () => {
 
 let seq = 0;
 const vehicleBody = (overrides = {}) => ({
-  vehicleId: `VCA-${Date.now()}-${seq}`,
   vehicleName: 'Approval Shuttle',
   numberPlate: `CAB-${6000 + seq++}`,
   routeId,
@@ -76,8 +80,8 @@ describe('POST /api/manager/vehicle-accounts — bootstrap rule', () => {
       .set(...authHeader(manager.token)).send(body);
 
     expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.vehicleId).toBe(body.vehicleId);
-    expect(await ManagerVehicleRequest.countDocuments({ vehicleId: body.vehicleId })).toBe(0);
+    expect(res.body.data.vehicle.numberPlate).toBe(body.numberPlate);
+    expect(await ManagerVehicleRequest.countDocuments({ managerId: manager.id })).toBe(0);
   });
 
   it('raises a pending CREATE_VEHICLE_ACCOUNT request for a second vehicle instead of creating it', async () => {
@@ -91,11 +95,15 @@ describe('POST /api/manager/vehicle-accounts — bootstrap rule', () => {
     expect(res.body.data.type).toBe('CREATE_VEHICLE_ACCOUNT');
     expect(res.body.data.status).toBe('PENDING');
     expect(String(res.body.data.managerId)).toBe(String(managerId));
+    // The ID is generated now too, so the super admin sees what it will be.
+    expect(res.body.data.vehicleId).toMatch(/^VEH-CAB\d+-[A-HJ-NP-Z2-9]{4}$/);
+    // Driver fields are ignored: drivers are added on the Drivers page.
+    expect(res.body.data.payload.driver).toBeNull();
 
-    expect(await Vehicle.findOne({ vehicleId: body.vehicleId })).toBeNull();
+    expect(await Vehicle.findOne({ numberPlate: body.numberPlate })).toBeNull();
   });
 
-  it('refuses a second pending request for the same vehicle ID', async () => {
+  it('refuses a second pending request for the same number plate', async () => {
     const { auth } = await managerWithOneVehicle();
     const body = vehicleBody();
 
@@ -103,22 +111,48 @@ describe('POST /api/manager/vehicle-accounts — bootstrap rule', () => {
     expect(first.status).toBe(201);
     expect(first.body.data.status).toBe('PENDING');
 
-    const again = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(body);
+    // Typed differently, still the same plate.
+    const again = await request(app).post('/api/manager/vehicle-accounts').set(...auth)
+      .send({ ...body, numberPlate: body.numberPlate.replace('-', ' ').toLowerCase() });
     expect(again.status).toBe(409);
+    expect(again.body.message).toMatch(/already waiting/i);
   });
 });
 
+// Requests raised before vehicles stopped carrying a driver can still be sitting
+// in the queue. The form can no longer produce one, so these build it directly.
+async function legacyRequestWithDriver(managerId, driver, vehicleOverrides = {}) {
+  const plate = `CAB-${6000 + seq++}`;
+  const vehicleId = `VEH-LEGACY-${Date.now()}-${seq}`;
+  const doc = await ManagerVehicleRequest.create({
+    type: 'CREATE_VEHICLE_ACCOUNT',
+    managerId,
+    vehicleId,
+    payload: {
+      vehicle: {
+        vehicleId,
+        vehicleName: 'Legacy Shuttle',
+        numberPlate: plate,
+        registrationNumber: `AUTO-${vehicleId}`,
+        routeId,
+        vehicleType: 'AC',
+        serviceType: 'PUBLIC',
+        bookingEnabled: true,
+        ...vehicleOverrides
+      },
+      driver
+    }
+  });
+  return { requestId: String(doc._id), vehicleId };
+}
+
 describe('PATCH /api/super-admin/vehicle-requests/:id/review — CREATE_VEHICLE_ACCOUNT', () => {
-  it('creates the vehicle and a correctly-owned driver once approved', async () => {
+  it('creates the vehicle and a correctly-owned driver for an older request that carries one', async () => {
     const { auth, managerId } = await managerWithOneVehicle();
     const driverEmail = `vca-drv-${Date.now()}@t.com`;
-    const body = vehicleBody({
-      driverName: 'Approved Driver', driverEmail, password: 'DriverPass1!'
+    const { requestId, vehicleId } = await legacyRequestWithDriver(managerId, {
+      name: 'Approved Driver', email: driverEmail, password: 'DriverPass1!'
     });
-
-    const reqRes = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(body);
-    expect(reqRes.status).toBe(201);
-    const requestId = reqRes.body.data._id;
 
     const reviewRes = await request(app)
       .patch(`/api/super-admin/vehicle-requests/${requestId}/review`)
@@ -126,7 +160,7 @@ describe('PATCH /api/super-admin/vehicle-requests/:id/review — CREATE_VEHICLE_
       .send({ decision: 'APPROVE' });
     expect(reviewRes.status).toBe(200);
 
-    const vehicle = await Vehicle.findOne({ vehicleId: body.vehicleId });
+    const vehicle = await Vehicle.findOne({ vehicleId });
     expect(vehicle).not.toBeNull();
     expect(String(vehicle.managerId)).toBe(String(managerId));
 
@@ -138,6 +172,52 @@ describe('PATCH /api/super-admin/vehicle-requests/:id/review — CREATE_VEHICLE_
 
     const list = await request(app).get('/api/manager/drivers').set(...auth);
     expect(list.body.data.some((d) => String(d._id) === String(driver._id))).toBe(true);
+  });
+
+  // The Add Vehicle form sends no driver: drivers are added on the Drivers page.
+  // Approving such a request must create the vehicle on its own, not try to
+  // provision a driver out of an empty payload.
+  it('creates the vehicle with no driver when the request carries none', async () => {
+    const { auth, managerId } = await managerWithOneVehicle();
+    const body = vehicleBody();
+
+    const reqRes = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(body);
+    expect(reqRes.status).toBe(201);
+    const requestId = reqRes.body.data._id;
+    const driversBefore = await Driver.countDocuments({});
+
+    const reviewRes = await request(app)
+      .patch(`/api/super-admin/vehicle-requests/${requestId}/review`)
+      .set(...authHeader(superAdminToken))
+      .send({ decision: 'APPROVE' });
+    expect(reviewRes.status).toBe(200);
+
+    const vehicle = await Vehicle.findOne({ numberPlate: body.numberPlate, isDeleted: false });
+    expect(vehicle).not.toBeNull();
+    expect(String(vehicle.managerId)).toBe(String(managerId));
+    expect(vehicle.driverId).toBeNull();
+    expect(await Driver.countDocuments({})).toBe(driversBefore);
+  });
+
+  it('gives the vehicle its organization\'s service type, and the driver a copy of the organization', async () => {
+    const { managerId } = await managerWithOneVehicle();
+    const school = await Organization.create({ name: `Approval School ${Date.now()}`, serviceType: 'SCHOOL' });
+    // Stored as PUBLIC by an older client; the organization wins.
+    const { requestId, vehicleId } = await legacyRequestWithDriver(managerId, {
+      name: 'School Driver', email: `vca-school-${Date.now()}@t.com`, password: 'DriverPass1!'
+    }, { organization: school._id, serviceType: 'PUBLIC', routeId: '' });
+
+    const reviewRes = await request(app)
+      .patch(`/api/super-admin/vehicle-requests/${requestId}/review`)
+      .set(...authHeader(superAdminToken))
+      .send({ decision: 'APPROVE' });
+    expect(reviewRes.status).toBe(200);
+
+    const vehicle = await Vehicle.findOne({ vehicleId }).lean();
+    expect(vehicle.serviceType).toBe('SCHOOL');
+    expect(String(vehicle.organization)).toBe(String(school._id));
+    const driver = await Driver.findById(vehicle.driverId).lean();
+    expect(String(driver.organization)).toBe(String(school._id));
   });
 
   it('leaves the vehicle uncreated when the request is rejected', async () => {
@@ -154,26 +234,18 @@ describe('PATCH /api/super-admin/vehicle-requests/:id/review — CREATE_VEHICLE_
     expect(reviewRes.status).toBe(200);
     expect(reviewRes.body.data.status).toBe('REJECTED');
 
-    expect(await Vehicle.findOne({ vehicleId: body.vehicleId })).toBeNull();
+    expect(await Vehicle.findOne({ numberPlate: body.numberPlate })).toBeNull();
   });
 
   it('refuses to approve a request whose driver email was claimed by another manager after it was submitted (regression)', async () => {
-    // The request-creation endpoint already refuses a driver email owned by
-    // someone else at submit time (see manager-vehicle-create.test.js), so to
-    // exercise the approval branch's *own* guard this simulates the request
-    // racing ahead of a conflicting driver: the email is free when the manager
-    // submits, and only claimed by another manager afterward, before a super
-    // admin reviews it.
+    // An older request carrying a driver whose email is free when it is raised
+    // and only claimed by another manager afterward, before a super admin
+    // reviews it. The approval branch's own guard has to catch it.
     const driverEmail = `vca-toctou-${Date.now()}@t.com`;
-    const { auth } = await managerWithOneVehicle();
-    const body = vehicleBody({
-      driverName: 'Hijack Attempt', driverEmail, password: 'NewPass1!'
+    const { managerId } = await managerWithOneVehicle();
+    const { requestId, vehicleId } = await legacyRequestWithDriver(managerId, {
+      name: 'Hijack Attempt', email: driverEmail, password: 'NewPass1!'
     });
-
-    const reqRes = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(body);
-    expect(reqRes.status).toBe(201);
-    expect(reqRes.body.data.status).toBe('PENDING');
-    const requestId = reqRes.body.data._id;
 
     const other = await createManager({ name: 'Other Fleet Owner', signIn: false });
     const theirs = await Driver.create({
@@ -186,7 +258,7 @@ describe('PATCH /api/super-admin/vehicle-requests/:id/review — CREATE_VEHICLE_
       .send({ decision: 'APPROVE' });
 
     expect(reviewRes.status).toBe(409);
-    expect(await Vehicle.findOne({ vehicleId: body.vehicleId })).toBeNull();
+    expect(await Vehicle.findOne({ vehicleId })).toBeNull();
 
     const reloadedTheirs = await Driver.findById(theirs._id).select('+password');
     expect(String(reloadedTheirs.managerId)).toBe(String(other.id));

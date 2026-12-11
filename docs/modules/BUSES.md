@@ -11,6 +11,13 @@ of your next change here — that is the change protocol, not optional extra wor
 
 `src/routes/busRoutes.js`, `src/routes/busReviewRoutes.js`, `src/controllers/busController.js`, `src/controllers/busReviewController.js`, `src/models/Bus.js`, `src/models/BusReview.js`
 
+> **Vehicle writes on `vehicleController`** (2026-12-11). `POST /api/vehicle/register` (a driver
+> registering a vehicle themselves) is removed; vehicles are only created through
+> `POST /api/manager/vehicle-accounts` (see [`ADMIN.md`](ADMIN.md)). `PUT /api/vehicle/:vehicleId`
+> refuses `vehicleId`, `serviceType` and `organization` in the body for every role (400); a super
+> admin moves the organization with `organizationId`, which sets the service type and the driver's
+> copy (`src/utils/vehicleOrganization.js`). Anyone else sending `organizationId` gets 403.
+
 ## What this doc must cover
 
 Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·

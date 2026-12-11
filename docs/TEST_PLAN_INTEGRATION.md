@@ -57,7 +57,7 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 ### Driver App Endpoints
 | Endpoint | Cases |
 |---|---|
-| POST /api/bus/register | register bus |
+| POST /api/bus/register | removed 2026-12-11 (vehicles are created by managers only) |
 | GET /api/bus/my-bus | driver owns bus |
 | PUT /api/bus/:busId | update bus (driver) |
 | GET /api/driver/trips | pagination |

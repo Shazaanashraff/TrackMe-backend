@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
 const {
-  registerVehicle,
   getVehiclesByRoute,
   getAllRoutes,
   getStops,
@@ -15,7 +14,6 @@ const {
   getVehiclesStats,
 } = require('../controllers/vehicleController');
 const {
-  validateCreateVehicle,
   validateUpdateVehicle,
   validateVehicleId
 } = require('../middleware/validators');
@@ -25,8 +23,8 @@ const { getRoutePath } = require('../controllers/routeGeometryController');
 const { getWalkPath } = require('../controllers/walkController');
 const { getVehicleLive } = require('../controllers/liveLocationController');
 
-// POST /api/vehicle/register - Register vehicle (driver only)
-router.post('/register', protect, requireDriver, validateCreateVehicle, handleValidationErrors, registerVehicle);
+// There is no POST /api/vehicle/register: vehicles are only created on the
+// manager's Vehicles page (POST /api/manager/vehicle-accounts).
 
 // GET /api/vehicle/stops - Flat list of unique stops (for From/To autocomplete)
 router.get('/stops', getStops);

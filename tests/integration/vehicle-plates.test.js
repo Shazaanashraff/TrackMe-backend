@@ -57,15 +57,11 @@ beforeEach(async () => {
 const auth = () => authHeader(managerToken);
 
 let seq = 0;
+// The vehicle ID is generated, so the tests find what they made by its _id.
 const vehicleAccount = (overrides = {}) => ({
-  vehicleId: `PLATE-V-${Date.now()}-${seq++}`,
   vehicleName: 'Shuttle P',
   numberPlate: 'CAB-1234',
   routeId,
-  seatCapacity: 30,
-  driverName: 'Plate Driver',
-  driverEmail: `plate-drv-${Date.now()}-${seq}@t.com`,
-  password: 'DriverPass1!',
   ...overrides
 });
 
@@ -95,7 +91,7 @@ describe('POST /api/manager/vehicle-accounts', () => {
 
     expect(res.status).toBe(201);
 
-    const stored = await Vehicle.findOne({ vehicleId: body.vehicleId }).lean();
+    const stored = await Vehicle.findById(res.body.data.vehicle._id).lean();
     expect(stored.numberPlate).toBe('WP CAB-4321');
   });
 
@@ -104,7 +100,7 @@ describe('POST /api/manager/vehicle-accounts', () => {
     const res = await request(app).post('/api/manager/vehicle-accounts').set(...auth()).send(body);
 
     expect(res.status).toBe(201);
-    const stored = await Vehicle.findOne({ vehicleId: body.vehicleId }).lean();
+    const stored = await Vehicle.findById(res.body.data.vehicle._id).lean();
     expect(stored.numberPlate).toBe('62-1234');
   });
 });
@@ -115,7 +111,7 @@ describe('A plate belongs to one vehicle', () => {
   const add = async (numberPlate) => {
     const body = vehicleAccount({ numberPlate });
     const res = await request(app).post('/api/manager/vehicle-accounts').set(...auth()).send(body);
-    if (res.status === 201) created.push(body.vehicleId);
+    if (res.status === 201) created.push(res.body.data.vehicle?.vehicleId);
     return res;
   };
 

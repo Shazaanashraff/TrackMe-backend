@@ -134,11 +134,8 @@ describe('creating a custom-route vehicle', () => {
   });
 
   const body = (extra = {}) => ({
-    vehicleId: `CR-NEW-${stamp}-${seq}`,
     vehicleName: 'Shuttle',
     numberPlate: `CAB-${5000 + seq++}`,
-    driverName: 'New Driver',
-    password: 'DriverPass1!',
     ...extra
   });
 
@@ -175,8 +172,7 @@ describe('creating a custom-route vehicle', () => {
     const first = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(body({ routeId }));
     expect(first.status).toBe(201);
 
-    // Approval creates the driver's login, which needs an email.
-    const second = body({ routeMode: 'CUSTOM', driverEmail: `cr-driver-${stamp}-${seq}@test.com` });
+    const second = body({ routeMode: 'CUSTOM' });
     const submitted = await request(app).post('/api/manager/vehicle-accounts').set(...auth).send(second);
     expect(submitted.status).toBe(201);
     expect(submitted.body.data.type).toBe('CREATE_VEHICLE_ACCOUNT');
@@ -188,7 +184,7 @@ describe('creating a custom-route vehicle', () => {
       .send({ decision: 'APPROVE' });
     expect(approved.status).toBe(200);
 
-    const vehicle = await Vehicle.findOne({ vehicleId: second.vehicleId }).lean();
+    const vehicle = await Vehicle.findOne({ vehicleId: submitted.body.data.vehicleId }).lean();
     const route = await Route.findOne({ routeId: vehicle.routeId }).lean();
     expect(route.origin).toBe('RECORDED');
     expect(route.status).toBe('RECORDING');

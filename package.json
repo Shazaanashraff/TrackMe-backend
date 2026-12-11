@@ -19,7 +19,9 @@
     "snap:stops": "node scripts/snap-stops-to-vehiclestops.js",
     "test": "node --test tests/manager-workflow.smoke.test.js",
     "test:integration": "jest",
-    "migrate:identities": "node scripts/migrate-to-identities.js"
+    "migrate:identities": "node scripts/migrate-to-identities.js",
+    "reconcile:vehicle-orgs": "node scripts/reconcile-vehicle-organizations.js",
+    "reconcile:vehicle-orgs:sandbox": "node scripts/reconcile-vehicle-organizations.js --sandbox"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

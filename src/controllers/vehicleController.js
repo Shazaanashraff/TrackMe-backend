@@ -3,9 +3,8 @@ const Vehicle = require('../models/Vehicle');
 const Route = require('../models/Route');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
 const { nearestStop, segmentDistanceKm } = require('../utils/geo');
-const { formatPlate, PLATE_FORMAT_MESSAGE } = require('../utils/numberPlate');
-const { plateConflict } = require('../utils/vehiclePlateGuard');
 const { canViewCustomRoute, isEnrolledPassengerOfRoute } = require('../utils/customRoute');
+const { resolveVehicleOrganization, refreshDriverOrganizations } = require('../utils/vehicleOrganization');
 
 const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
 
@@ -15,87 +14,18 @@ const SERVICE_TYPES = ['PUBLIC', 'SCHOOL', 'UNIVERSITY', 'OFFICE'];
 // or clearing isDeleted, would let them hijack or orphan fleet ownership.
 const OWNERSHIP_FIELDS = ['managerId', 'driverId', 'isDeleted'];
 
+// Never written straight from a request body, by anyone: see updateVehicle.
+const DERIVED_FIELDS = ['vehicleId', 'serviceType', 'organization'];
+
 const parseBooleanQuery = (value) => {
   if (value === 'true') return true;
   if (value === 'false') return false;
   return undefined;
 };
 
-// @desc    Register a new vehicle (driver only)
-// @route   POST /api/vehicle/register
-exports.registerVehicle = async (req, res, next) => {
-  try {
-    const { vehicleId, vehicleName, registrationNumber, numberPlate, routeId, seatCapacity, vehicleType, serviceType, bookingEnabled } = req.body;
-    const plateInput = numberPlate || registrationNumber || '';
-    const normalizedNumberPlate = formatPlate(plateInput);
-
-    if (!normalizedNumberPlate) {
-      return res.status(400).json({ success: false, message: PLATE_FORMAT_MESSAGE });
-    }
-
-    // A plate is one vehicle, whoever is registering it.
-    const conflict = await plateConflict(normalizedNumberPlate);
-    if (conflict) {
-      return res.status(conflict.status).json({ success: false, message: conflict.message });
-    }
-
-    // Check if vehicle exists
-    const vehicleExists = await Vehicle.findOne({ $or: [{ vehicleId }, { registrationNumber }], isDeleted: false });
-    if (vehicleExists) {
-      return res.status(400).json({ 
-        success: false, 
-        message: vehicleExists.vehicleId === vehicleId ? 'Vehicle ID already registered' : 'Vehicle registration details already exist' 
-      });
-    }
-
-    // Verify route exists — self-registration may only target a PUBLIC route;
-    // a manager's PRIVATE custom route is assigned only via the manager flow.
-    const routeExists = await Route.findOne({ routeId, isDeleted: false });
-    if (!routeExists) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid route ID'
-      });
-    }
-
-    const normalizedServiceType = (serviceType || routeExists.serviceType || 'PUBLIC').toUpperCase();
-    if (!SERVICE_TYPES.includes(normalizedServiceType)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid service type'
-      });
-    }
-
-    if (routeExists.serviceType && routeExists.serviceType !== normalizedServiceType) {
-      return res.status(400).json({
-        success: false,
-        message: 'Vehicle service type must match route service type'
-      });
-    }
-
-    // Create vehicle with driver's ID
-    const vehicle = await Vehicle.create({
-      vehicleId,
-      vehicleName,
-      registrationNumber,
-      numberPlate: normalizedNumberPlate,
-      routeId,
-      seatCapacity,
-      vehicleType: vehicleType || 'AC',
-      serviceType: normalizedServiceType,
-      bookingEnabled: bookingEnabled !== undefined ? Boolean(bookingEnabled) : true,
-      driverId: req.user._id
-    });
-
-    res.status(201).json({
-      success: true,
-      message: 'Vehicle registered successfully',
-      data: vehicle
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+// Drivers no longer register vehicles themselves (the Driver App dropped that
+// screen on 2026-10-06): a vehicle is only created on the manager's Vehicles
+// page, through managerController.createManagerVehicle.
 
 // @desc    Get vehicles by route
 // @route   GET /api/vehicle/route/:routeId
@@ -381,15 +311,34 @@ exports.updateVehicle = async (req, res, next) => {
       OWNERSHIP_FIELDS.forEach((field) => delete updateData[field]);
     }
 
-    if (updateData.serviceType) {
-      updateData.serviceType = String(updateData.serviceType).toUpperCase();
-      if (!SERVICE_TYPES.includes(updateData.serviceType)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid service type'
-        });
-      }
+    // The ID is generated and never changes; the service type follows from the
+    // organization; and the organization only moves through the one helper that
+    // also keeps the driver's copy in step (utils/vehicleOrganization.js). A super
+    // admin moves it with `organizationId`; nobody else moves it here at all.
+    const blocked = DERIVED_FIELDS.find((field) => updateData[field] !== undefined);
+    if (blocked) {
+      return res.status(400).json({
+        success: false,
+        message: `Field '${blocked}' cannot be set directly`
+      });
     }
+    const changingOrganization = updateData.organizationId !== undefined;
+    if (changingOrganization) {
+      if (req.user.role !== 'super-admin') {
+        return res.status(403).json({ success: false, message: 'Change the organization from the Vehicles page' });
+      }
+      const org = await resolveVehicleOrganization({
+        organizationId: updateData.organizationId || null,
+        organizationCategory: updateData.organizationCategory
+      });
+      if (org.error) {
+        return res.status(org.error.status).json({ success: false, message: org.error.message });
+      }
+      updateData.organization = org.organizationId;
+      updateData.serviceType = org.serviceType;
+    }
+    delete updateData.organizationId;
+    delete updateData.organizationCategory;
 
     if (updateData.routeId) {
       // A PRIVATE custom route may only be assigned by its owning manager
@@ -412,10 +361,24 @@ exports.updateVehicle = async (req, res, next) => {
           message: 'Vehicle service type must match route service type'
         });
       }
+    } else if (changingOrganization && updateData.serviceType !== vehicle.serviceType && vehicle.routeId) {
+      const currentRoute = await Route.findOne({ routeId: vehicle.routeId, isDeleted: false })
+        .select('serviceType')
+        .lean();
+      if (currentRoute?.serviceType && currentRoute.serviceType !== updateData.serviceType) {
+        return res.status(400).json({
+          success: false,
+          message: 'This vehicle\'s route is for a different service. Change the route first.'
+        });
+      }
     }
 
+    const previousDriverId = vehicle.driverId;
     Object.assign(vehicle, updateData);
     await vehicle.save();
+    if (changingOrganization || updateData.driverId !== undefined) {
+      await refreshDriverOrganizations([vehicle.driverId, previousDriverId]);
+    }
 
     if ((req.user.role === 'admin' || req.user.role === 'super-admin') && vehicle.managerId) {
       await ManagerAuditLog.create({

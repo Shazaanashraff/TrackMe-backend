@@ -11,6 +11,12 @@ of your next change here — that is the change protocol, not optional extra wor
 
 `src/routes/driverEarningsRoutes.js`, `src/controllers/driverEarningsController.js`, `src/models/Driver.js`, `src/models/DriverEarnings.js`
 
+> **`Driver.organization` is a copy** (2026-12-11). It always equals the organization of the
+> vehicle the driver drives, or null with no vehicle. It is never set from a request: only
+> `refreshDriverOrganizations` in `src/utils/vehicleOrganization.js` writes it, after a write that
+> moves a vehicle's organization or driver. Change a driver's organization by changing their
+> vehicle's. See [`ADMIN.md`](ADMIN.md).
+
 ## What this doc must cover
 
 Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·

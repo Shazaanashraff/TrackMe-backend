@@ -7,6 +7,7 @@ const Manager = require('../../src/models/Manager');
 
 const Route = require('../../src/models/Route');
 const Vehicle = require('../../src/models/Vehicle');
+const Organization = require('../../src/models/Organization');
 const Booking = require('../../src/models/Booking');
 const BoardingEvent = require('../../src/models/BoardingEvent');
 const ManagerAuditLog = require('../../src/models/ManagerAuditLog');
@@ -214,14 +215,13 @@ describe('Bus (vehicle) edit ownership', () => {
     });
     routeId = route.routeId;
 
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverAToken}`)
-      .send({
-        vehicleId: `AUTHZ-VEH-${Date.now()}`, vehicleName: 'Owned Bus',
-        registrationNumber: `REGV-${Date.now()}`, numberPlate: `CAB-${2000 + Math.floor(Math.random() * 999)}`,
-        routeId, seatCapacity: 40
-      });
-    vehicleId = res.body.data.vehicleId;
+    // Driver-owned and unmanaged, as the removed self-registration left them.
+    const vehicle = await Vehicle.create({
+      vehicleId: `AUTHZ-VEH-${Date.now()}`, vehicleName: 'Owned Bus',
+      registrationNumber: `REGV-${Date.now()}`, numberPlate: `CAB-${2000 + Math.floor(Math.random() * 999)}`,
+      routeId, seatCapacity: 40, driverId: driverAId
+    });
+    vehicleId = vehicle.vehicleId;
   });
 
   it('refuses a different driver editing another driver\'s bus (403)', async () => {
@@ -298,6 +298,49 @@ describe('Bus (vehicle) edit ownership', () => {
     const log = await ManagerAuditLog.findOne({ entityType: 'VEHICLE', entityId: managerOwned.vehicleId, action: 'VEHICLE_EDITED' });
     expect(log).not.toBeNull();
   });
+
+  // The ID is generated, the service type follows from the organization, and the
+  // organization only moves through the helper that keeps the driver's copy in
+  // step, so none of the three is written straight from a body, by anyone.
+  it.each(['vehicleId', 'serviceType', 'organization'])('refuses %s set directly, even by the owning driver', async (field) => {
+    const before = await Vehicle.findOne({ vehicleId }).lean();
+    const value = field === 'organization' ? '507f1f77bcf86cd799439011' : (field === 'serviceType' ? 'SCHOOL' : 'NEW-ID');
+
+    const res = await request(app).put(`/api/vehicle/${vehicleId}`)
+      .set('Authorization', `Bearer ${driverAToken}`)
+      .send({ [field]: value });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/cannot be set directly/i);
+    const after = await Vehicle.findOne({ vehicleId }).lean();
+    expect(after.serviceType).toBe(before.serviceType);
+    expect(after.organization || null).toEqual(before.organization || null);
+  });
+
+  it('refuses an organization change from anyone but a super admin', async () => {
+    const res = await request(app).put(`/api/vehicle/${vehicleId}`)
+      .set('Authorization', `Bearer ${driverAToken}`)
+      .send({ organizationId: '507f1f77bcf86cd799439011' });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('lets a super admin change the organization, which sets the service type and the driver\'s copy', async () => {
+    const office = await Organization.create({ name: `Authz Office ${Date.now()}`, serviceType: 'OFFICE' });
+    const unrouted = await Vehicle.create({
+      vehicleId: `AUTHZ-ORG-${Date.now()}`, vehicleName: 'Org Bus',
+      registrationNumber: `REGO-${Date.now()}`, numberPlate: `CAB-${8000 + Math.floor(Math.random() * 999)}`,
+      driverId: driverBId, managerId: managerAId
+    });
+
+    const res = await request(app).put(`/api/vehicle/${unrouted.vehicleId}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ organizationId: String(office._id) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.serviceType).toBe('OFFICE');
+    expect(String((await Driver.findById(driverBId).lean()).organization)).toBe(String(office._id));
+  });
 });
 
 describe('Bus maintenance-flag ownership', () => {
@@ -310,14 +353,12 @@ describe('Bus maintenance-flag ownership', () => {
     });
     routeId = route.routeId;
 
-    const res = await request(app).post('/api/vehicle/register')
-      .set('Authorization', `Bearer ${driverAToken}`)
-      .send({
-        vehicleId: `AUTHZ-MAINT-${Date.now()}`, vehicleName: 'Maint Bus',
-        registrationNumber: `REGM-${Date.now()}`, numberPlate: `CAB-${3000 + Math.floor(Math.random() * 999)}`,
-        routeId, seatCapacity: 40
-      });
-    vehicleId = res.body.data.vehicleId;
+    const vehicle = await Vehicle.create({
+      vehicleId: `AUTHZ-MAINT-${Date.now()}`, vehicleName: 'Maint Bus',
+      registrationNumber: `REGM-${Date.now()}`, numberPlate: `CAB-${3000 + Math.floor(Math.random() * 999)}`,
+      routeId, seatCapacity: 40, driverId: driverAId
+    });
+    vehicleId = vehicle.vehicleId;
   });
 
   it('refuses a driver who does not own the bus (403)', async () => {

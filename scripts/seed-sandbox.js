@@ -24,6 +24,7 @@ const Driver = require('../src/models/Driver');
 const User = require('../src/models/User');
 const Vehicle = require('../src/models/Vehicle');
 const Route = require('../src/models/Route');
+const Organization = require('../src/models/Organization');
 const Booking = require('../src/models/Booking');
 const ManagerVehicleRequest = require('../src/models/ManagerVehicleRequest');
 const RiderProfile = require('../src/models/RiderProfile');
@@ -75,6 +76,7 @@ async function wipeCollections() {
     User.deleteMany({}),
     Vehicle.deleteMany({}),
     Route.deleteMany({}),
+    Organization.deleteMany({}),
     Booking.deleteMany({}),
     ManagerVehicleRequest.deleteMany({}),
     RiderProfile.deleteMany({}),
@@ -182,6 +184,16 @@ async function seedDrivers(managers) {
   return drivers;
 }
 
+// Organizations a vehicle can serve (school, university or office). One is used
+// by the custom-route shuttles below; the other two are there to pick from.
+async function seedOrganizations() {
+  return Organization.insertMany([
+    { name: 'Greenfield School', serviceType: 'SCHOOL' },
+    { name: 'Lakeside University', serviceType: 'UNIVERSITY' },
+    { name: 'Harbour Office Park', serviceType: 'OFFICE' },
+  ]);
+}
+
 async function seedRoutes() {
   const fixtures = [
     { routeId: 'SANDBOX-R1', routeName: 'Colombo - Kandy', source: 'Colombo', destination: 'Kandy', distance: 115, fare: 350 },
@@ -200,7 +212,10 @@ async function seedRoutes() {
 //   ACTIVE         - confirmed and live
 // Each has its own vehicle and driver so the driver app can be signed into any state.
 // The "roads" are straight lines near Colombo - enough to draw and review on a map.
-async function seedCustomRoutes(managers) {
+// They serve Greenfield School, so they show the vehicle-owns-organization rule
+// (utils/vehicleOrganization.js): the organization is set on the vehicle, its
+// service type (and its route's) follows from it, and the driver holds a copy.
+async function seedCustomRoutes(managers, school) {
   const manager = managers[0];
   const ride = (dLng, n = 40) => Array.from({ length: n }, (_, i) => ({
     lat: 6.9 + (0.02 * i) / (n - 1),
@@ -227,6 +242,7 @@ async function seedCustomRoutes(managers) {
       isActive: true,
       isPrivate: false,
       managerId: manager._id,
+      organization: school._id,
     });
 
     const built = fixture.status !== 'RECORDING';
@@ -241,6 +257,7 @@ async function seedCustomRoutes(managers) {
       fare: 0,
       origin: 'RECORDED',
       status: fixture.status,
+      serviceType: school.serviceType,
       managerId: manager._id,
       createdBy: manager._id,
       isActive: true,
@@ -268,6 +285,8 @@ async function seedCustomRoutes(managers) {
       routeId: route.routeId,
       driverId: driver._id,
       managerId: manager._id,
+      organization: school._id,
+      serviceType: school.serviceType,
       seatCapacity: 20,
       // The driver may create the vehicle's other journey (the drop route) from the app.
       customRouteEnabled: true,
@@ -314,6 +333,7 @@ async function seedCustomRoutes(managers) {
     origin: 'RECORDED',
     status: 'RECORDING',
     direction: 'DROP',
+    serviceType: school.serviceType,
     pairedRouteId: live.route.routeId,
     managerId: manager._id,
     createdBy: manager._id,
@@ -537,23 +557,38 @@ async function seedBookings(routes, vehicles, rider) {
   return Booking.insertMany(fixtures);
 }
 
+const pendingVehicle = (vehicleId, vehicleName, numberPlate) => ({
+  vehicle: {
+    vehicleId,
+    vehicleName,
+    numberPlate,
+    registrationNumber: `AUTO-${vehicleId}`,
+    routeId: '',
+    vehicleType: 'AC',
+    serviceType: 'PUBLIC',
+    bookingEnabled: true,
+    organization: null,
+  },
+  driver: null,
+});
+
 async function seedPendingRequests(managers, vehicles) {
   return ManagerVehicleRequest.insertMany([
     {
       type: 'CREATE_VEHICLE_ACCOUNT',
       status: 'PENDING',
       managerId: managers[0]._id,
-      vehicleId: 'SANDBOX-PENDING-1',
+      vehicleId: 'VEH-SB9001-SBX1',
       reason: 'New route coverage',
-      payload: { vehicleName: 'Pending Vehicle 1', numberPlate: 'SB-9001' },
+      payload: pendingVehicle('VEH-SB9001-SBX1', 'Pending Vehicle 1', 'SB-9001'),
     },
     {
       type: 'CREATE_VEHICLE_ACCOUNT',
       status: 'PENDING',
       managerId: managers[1]._id,
-      vehicleId: 'SANDBOX-PENDING-2',
+      vehicleId: 'VEH-SB9002-SBX2',
       reason: 'Fleet expansion',
-      payload: { vehicleName: 'Pending Vehicle 2', numberPlate: 'SB-9002' },
+      payload: pendingVehicle('VEH-SB9002-SBX2', 'Pending Vehicle 2', 'SB-9002'),
     },
     {
       type: 'DELETE_VEHICLE',
@@ -603,7 +638,7 @@ async function main() {
   // what the current code actually declares before seeding against them.
   await Promise.all(
     [
-      Identity, SuperAdmin, Manager, Driver, User, Vehicle, Route, Booking, ManagerVehicleRequest,
+      Identity, SuperAdmin, Manager, Driver, User, Vehicle, Route, Organization, Booking, ManagerVehicleRequest,
       RiderProfile, DriverEnrollment, VehicleLiveLocation, RouteRecordingRun,
     ].map((model) => model.syncIndexes())
   );
@@ -622,6 +657,9 @@ async function main() {
 
   const routes = await seedRoutes();
   console.log(`Seeded ${routes.length} routes`);
+
+  const organizations = await seedOrganizations();
+  console.log(`Seeded ${organizations.length} organizations`);
 
   const vehicles = await seedVehicles(managers, drivers, routes);
   console.log(`Seeded ${vehicles.length} vehicles`);
@@ -648,7 +686,7 @@ async function main() {
   await seedAccountDeletion(managers);
   console.log('Seeded a rider pending deletion and a manager bell notice');
 
-  const customRoutes = await seedCustomRoutes(managers);
+  const customRoutes = await seedCustomRoutes(managers, organizations[0]);
   console.log(`Seeded ${customRoutes.length} custom routes (recording, to review, live)`);
 
   const customEnrollment = await seedCustomRouteEnrollment(rider, customRoutes);
