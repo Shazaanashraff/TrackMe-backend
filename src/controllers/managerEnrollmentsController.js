@@ -7,6 +7,7 @@ const Identity = require('../models/Identity');
 const RiderProfile = require('../models/RiderProfile');
 const RiderOrganizationProfile = require('../models/StudentOrganizationProfile');
 const Organization = require('../models/Organization');
+const Shuttle = require('../models/Shuttle');
 const { mapValuesToObject } = require('../utils/riders');
 const { normalizedEnrollmentConfig } = require('../utils/enrollmentSchema');
 
@@ -201,12 +202,14 @@ async function resolvePassengers(enrollments) {
   };
 }
 
-const requestSummary = (enrollment, driver, passenger, account, organization = null) => ({
+const requestSummary = (enrollment, driver, passenger, account, organization = null, shuttle = null) => ({
   _id: enrollment._id,
   status: enrollment.status,
   requestedAt: enrollment.createdAt,
   decidedAt: enrollment.decidedAt || null,
   driver: driver ? { _id: driver._id, name: driver.name, driverCode: driver.driverCode || null } : null,
+  shuttle: shuttle ? { _id: shuttle._id, name: shuttle.name, status: shuttle.status } : null,
+  shuttleId: enrollment.shuttleId || null,
   // Which organization's form the answers below belong to. A manager can run
   // more than one, so the queue names it per request instead of assuming.
   organization,
@@ -222,6 +225,13 @@ const requestSummary = (enrollment, driver, passenger, account, organization = n
 async function findOwnedEnrollment(managerId, enrollmentId) {
   const enrollment = await DriverEnrollment.findById(enrollmentId);
   if (!enrollment) return { enrollment: null, driver: null };
+
+  if (enrollment.shuttleId) {
+    const shuttle = await Shuttle.findOne({ _id: enrollment.shuttleId, managerId });
+    if (!shuttle) return { enrollment: null, driver: null, shuttle: null };
+    const driver = shuttle.currentDriverId ? await Driver.findById(shuttle.currentDriverId) : null;
+    return { enrollment, driver, shuttle };
+  }
 
   const driver = await Driver.findOne({ _id: enrollment.driverId, managerId });
   if (!driver) return { enrollment: null, driver: null };
@@ -239,8 +249,8 @@ async function notifyPassenger(enrollment, driver, approved, student) {
       type: approved ? 'ENROLLMENT_APPROVED' : 'ENROLLMENT_REJECTED',
       title: approved ? 'Enrollment approved' : 'Enrollment declined',
       message: approved
-        ? `${student.fullName} is now enrolled with ${driver.name}.`
-        : `${student.fullName}'s request to enrol with ${driver.name} was declined.`,
+        ? `${student.fullName} is now enrolled with ${driver?.name || 'the shuttle'}.`
+        : `${student.fullName}'s request to enrol with ${driver?.name || 'the shuttle'} was declined.`,
       data: { relatedId: String(enrollment._id), studentId: String(student._id) },
       priority: 'MEDIUM'
     });
@@ -255,6 +265,7 @@ exports.getManagerEnrollmentRequests = async (req, res, next) => {
     const requested = String(req.query.status || 'PENDING').toUpperCase();
     const status = STATUSES.includes(requested) ? requested : 'PENDING';
     const requestedDriverId = req.query.driverId ? String(req.query.driverId) : '';
+    const requestedShuttleId = req.query.shuttleId ? String(req.query.shuttleId) : '';
 
     // Scoped by the drivers this manager owns rather than the denormalised
     // managerId, so drivers moved between managers still list correctly.
@@ -276,13 +287,27 @@ exports.getManagerEnrollmentRequests = async (req, res, next) => {
       }
     }
 
-    if (!scopedDrivers.length) {
+    const shuttles = await Shuttle.find({ managerId: req.user._id })
+      .select('name status currentDriverId organization').lean();
+    const scopedShuttles = requestedShuttleId
+      ? shuttles.filter((s) => String(s._id) === requestedShuttleId)
+      : requestedDriverId
+        ? shuttles.filter((s) => String(s.currentDriverId) === requestedDriverId)
+        : shuttles;
+    if (requestedShuttleId && !scopedShuttles.length) {
+      return res.status(404).json({ success: false, message: 'Shuttle not found' });
+    }
+    if (!scopedDrivers.length && !scopedShuttles.length) {
       return res.status(200).json({ success: true, data: [] });
     }
 
     const driverById = new Map(drivers.map((d) => [String(d._id), d]));
+    const shuttleById = new Map(shuttles.map((s) => [String(s._id), s]));
     const enrollments = await DriverEnrollment.find({
-      driverId: { $in: scopedDrivers.map((d) => d._id) },
+      $or: [
+        { shuttleId: { $in: scopedShuttles.map((s) => s._id) } },
+        { shuttleId: null, driverId: { $in: requestedShuttleId ? [] : scopedDrivers.map((d) => d._id) } }
+      ],
       status
     })
       .sort({ createdAt: -1 })
@@ -292,7 +317,8 @@ exports.getManagerEnrollmentRequests = async (req, res, next) => {
 
     const data = enrollments.map((enrollment) => {
       const { passenger, account, organization } = resolve(enrollment);
-      const driver = driverById.get(String(enrollment.driverId));
+      const shuttle = shuttleById.get(String(enrollment.shuttleId));
+      const driver = driverById.get(String(shuttle?.currentDriverId || enrollment.driverId));
       // A legacy row carries no organization profile to read the name from; the
       // driver it was raised against belongs to one either way.
       const driverOrganization = driver?.organization
@@ -302,7 +328,7 @@ exports.getManagerEnrollmentRequests = async (req, res, next) => {
           serviceType: driver.organization.serviceType || ''
         }
         : null;
-      return requestSummary(enrollment, driver, passenger, account, organization || driverOrganization);
+      return requestSummary(enrollment, driver, passenger, account, organization || driverOrganization, shuttle);
     });
 
     return res.status(200).json({ success: true, data });
@@ -315,10 +341,14 @@ exports.getManagerEnrollmentRequests = async (req, res, next) => {
 // Drives the nav badge, so it stays a count rather than a full fetch.
 exports.getManagerEnrollmentRequestCount = async (req, res, next) => {
   try {
-    const driverIds = await Driver.find({ managerId: req.user._id }).distinct('_id');
-    const count = driverIds.length
-      ? await DriverEnrollment.countDocuments({ driverId: { $in: driverIds }, status: 'PENDING' })
-      : 0;
+    const [driverIds, shuttleIds] = await Promise.all([
+      Driver.find({ managerId: req.user._id }).distinct('_id'),
+      Shuttle.find({ managerId: req.user._id }).distinct('_id')
+    ]);
+    const count = await DriverEnrollment.countDocuments({ status: 'PENDING', $or: [
+      { shuttleId: { $in: shuttleIds } },
+      { shuttleId: null, driverId: { $in: driverIds } }
+    ] });
 
     return res.status(200).json({ success: true, data: { count } });
   } catch (error) {
@@ -347,7 +377,7 @@ const decide = (approved) => async (req, res, next) => {
     enrollment.decidedBy = req.user._id;
     enrollment.decidedAt = new Date();
     // Realign the cached owner with the driver actually checked above.
-    enrollment.managerId = driver.managerId || null;
+    enrollment.managerId = shuttle?.managerId || driver?.managerId || null;
     await enrollment.save();
 
     const student = await RiderProfile.findById(enrollment.studentId);
@@ -359,7 +389,7 @@ const decide = (approved) => async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: approved ? 'Enrollment approved' : 'Enrollment declined',
-      data: requestSummary(enrollment, driver, passenger, account, organization)
+      data: requestSummary(enrollment, driver, passenger, account, organization, shuttle)
     });
   } catch (error) {
     next(error);
@@ -382,7 +412,7 @@ async function notifyRemoved(enrollment, driver, rider) {
       studentId: rider._id,
       type: 'ROUTE_ACCESS_REVOKED',
       title: 'Enrollment removed',
-      message: `${rider.fullName} is no longer enrolled with ${driver.name}.`,
+      message: `${rider.fullName} is no longer enrolled with ${driver?.name || 'the shuttle'}.`,
       data: { relatedId: String(enrollment._id), studentId: String(rider._id) },
       priority: 'MEDIUM'
     });
@@ -397,7 +427,7 @@ async function notifyRemoved(enrollment, driver, rider) {
 // (decidedBy / decidedAt) that deleting the row would throw away.
 exports.removeManagerEnrollment = async (req, res, next) => {
   try {
-    const { enrollment, driver } = await findOwnedEnrollment(req.user._id, req.params.id);
+    const { enrollment, driver, shuttle } = await findOwnedEnrollment(req.user._id, req.params.id);
 
     if (!enrollment) {
       return res.status(404).json({ success: false, message: 'Enrollment not found' });
@@ -413,23 +443,10 @@ exports.removeManagerEnrollment = async (req, res, next) => {
     }
 
     await DriverEnrollment.deleteOne({ _id: enrollment._id });
-    await require('../services/communications').retireAbsences({ enrollmentId: enrollment._id });
+    await require('../utils/enrollmentExit').afterEnrollmentRemoved(enrollment, req.app.get('io'));
 
     const rider = await RiderProfile.findById(enrollment.studentId);
     if (rider) await notifyRemoved(enrollment, driver, rider);
-
-    // The same revoke a rider's own "leave" performs (enrollmentController): if
-    // they have the live map open on this vehicle, drop them from the room now
-    // rather than leaving them watching until the socket happens to disconnect.
-    const vehicle = await Vehicle.findOne({ driverId: enrollment.driverId, isDeleted: false })
-      .select('vehicleId')
-      .lean();
-    if (vehicle) {
-      req.app.get('io')?.to(`vehicle:${vehicle.vehicleId}`).emit('vehicle:access-revoked', {
-        vehicleId: vehicle.vehicleId,
-        riderId: String(enrollment.studentId || '')
-      });
-    }
 
     return res.status(200).json({ success: true, message: 'Rider removed' });
   } catch (error) {

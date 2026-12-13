@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Vehicle = require('../models/Vehicle');
+const Shuttle = require('../models/Shuttle');
 const Route = require('../models/Route');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
 const { nearestStop, segmentDistanceKm } = require('../utils/geo');
@@ -246,9 +247,14 @@ exports.getMyVehicle = async (req, res, next) => {
       });
     }
 
+    const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id, currentDriverId: req.user._id })
+      .select('_id name status assignmentVersion').lean();
     res.status(200).json({
       success: true,
-      data: vehicle
+      data: { ...vehicle.toObject(), shuttle: shuttle ? {
+        _id: shuttle._id, name: shuttle.name, status: shuttle.status,
+        assignmentVersion: shuttle.assignmentVersion
+      } : null }
     });
   } catch (error) {
     next(error);

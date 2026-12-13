@@ -2,8 +2,10 @@ const Driver = require('../models/Driver');
 const DriverEnrollment = require('../models/DriverEnrollment');
 const Vehicle = require('../models/Vehicle');
 const Organization = require('../models/Organization');
+const Shuttle = require('../models/Shuttle');
 const { publicOrganization } = require('../utils/organizations');
-const { findDriverIdByEnrollmentKey } = require('../utils/enrollmentKey');
+const { findDriverIdByEnrollmentKey, findLegacyEnrollmentTarget } = require('../utils/enrollmentKey');
+const { findShuttleIdByEnrollmentKey } = require('../utils/shuttleEnrollmentKey');
 const { findHouseholdProfiles } = require('../utils/identityRegistry');
 const { riderTagForServiceType } = require('../utils/riderTag');
 const RiderOrganizationProfile = require('../models/StudentOrganizationProfile');
@@ -86,8 +88,18 @@ const driverSummary = (driver, organization, vehicle, includeContact = false) =>
     : null
 });
 
-const enrollmentSummary = (enrollment, driver, organization, vehicle) => ({
+const enrollmentSummary = (enrollment, driver, organization, vehicle, shuttle = null) => ({
   _id: enrollment._id,
+  shuttleId: shuttle?._id || enrollment.shuttleId || null,
+  shuttle: shuttle ? {
+    _id: shuttle._id,
+    name: shuttle.name,
+    status: shuttle.status,
+    routeId: shuttle.routeId || null,
+    ready: Boolean(shuttle.status === 'ACTIVE' && driver?.isActive !== false
+      && vehicle?.isActive !== false && vehicle?.maintenanceStatus === 'ACTIVE'
+      && driver && vehicle)
+  } : null,
   riderId: enrollment.studentId,
   // Compatibility for clients released before rider-neutral terminology.
   studentId: enrollment.studentId,
@@ -132,27 +144,45 @@ const loadEnrollmentsByProfile = async (profileIds) => {
 
   if (!enrollments.length) return byProfile;
 
-  const driverIds = enrollments.map((item) => item.driverId);
+  const shuttleIds = [...new Set(enrollments.map((item) => String(item.shuttleId || '')).filter(Boolean))];
+  const shuttles = shuttleIds.length ? await Shuttle.find({ _id: { $in: shuttleIds } }).lean() : [];
+  const shuttleById = new Map(shuttles.map((s) => [String(s._id), s]));
+  const driverIds = [...new Set([
+    ...enrollments.map((item) => String(item.driverId || '')),
+    ...shuttles.map((shuttle) => String(shuttle.currentDriverId || ''))
+  ].filter(Boolean))];
   const drivers = await Driver.find({ _id: { $in: driverIds } })
     .select('name driverCode organization isActive phoneNumber email')
     .lean();
 
-  const orgIds = drivers.map((d) => d.organization).filter(Boolean);
+  const orgIds = [
+    ...drivers.map((d) => d.organization).filter(Boolean),
+    ...shuttles.map((s) => s.organization).filter(Boolean)
+  ];
   const [organizations, vehicles] = await Promise.all([
     orgIds.length
       ? Organization.find({ _id: { $in: orgIds } }).select('name serviceType').lean()
       : [],
-    Vehicle.find({ driverId: { $in: driverIds } }).select('vehicleId vehicleName numberPlate vehicleType serviceType driverId routeId').lean()
+    Vehicle.find({ $or: [
+      { driverId: { $in: driverIds } },
+      { _id: { $in: shuttles.map((s) => s.currentVehicleId).filter(Boolean) } }
+    ] }).select('vehicleId vehicleName numberPlate vehicleType serviceType driverId routeId isActive maintenanceStatus').lean()
   ]);
 
   const driverById = new Map(drivers.map((d) => [String(d._id), d]));
   const orgById = new Map(organizations.map((o) => [String(o._id), o]));
   const vehicleByDriver = new Map(vehicles.map((v) => [String(v.driverId), v]));
+  const vehicleById = new Map(vehicles.map((v) => [String(v._id), v]));
 
   for (const enrollment of enrollments) {
-    const driver = driverById.get(String(enrollment.driverId));
-    const organization = driver?.organization ? orgById.get(String(driver.organization)) : null;
-    const summary = enrollmentSummary(enrollment, driver, organization, vehicleByDriver.get(String(enrollment.driverId)));
+    const shuttle = enrollment.shuttleId ? shuttleById.get(String(enrollment.shuttleId)) : null;
+    const driver = driverById.get(String(shuttle?.currentDriverId || enrollment.driverId));
+    const organizationId = shuttle?.organization || driver?.organization;
+    const organization = organizationId ? orgById.get(String(organizationId)) : null;
+    const vehicle = shuttle
+      ? vehicleById.get(String(shuttle.currentVehicleId))
+      : vehicleByDriver.get(String(enrollment.driverId));
+    const summary = enrollmentSummary(enrollment, driver, organization, vehicle, shuttle);
 
     // Group under the owning account: via the rider for post-split rows, and by
     // the legacy owner for rows the migration has not translated yet.
@@ -181,6 +211,20 @@ exports.redeemEnrollmentKey = async (req, res, next) => {
       });
     }
 
+    // An older app still calls /redeem. Once its key is mapped to a shuttle,
+    // route the write through the same stable membership path as the rider
+    // wizard, rather than creating another driver-owned enrollment.
+    const shuttleKey = await findShuttleIdByEnrollmentKey(raw);
+    const legacyKey = shuttleKey ? null : await findLegacyEnrollmentTarget(raw);
+    if (shuttleKey || legacyKey?.shuttleId) {
+      const rider = await ensureLegacyRider(req.user);
+      const result = await createEnrollment({
+        user: req.user, body: req.body, params: { riderId: String(rider._id) }
+      }, { legacy: true });
+      if (result.error) return res.status(result.error.status).json({ success: false, ...result.error });
+      return res.status(result.status).json({ success: true, message: result.message, data: result.data });
+    }
+
     const driverId = await findDriverIdByEnrollmentKey(raw);
     const driver = driverId ? await Driver.findById(driverId) : null;
 
@@ -206,6 +250,8 @@ exports.redeemEnrollmentKey = async (req, res, next) => {
       Vehicle.findOne({ driverId: driver._id }).select('vehicleId vehicleName numberPlate vehicleType serviceType routeId').lean(),
       DriverEnrollment.findOne({ studentId: rider._id, driverId: driver._id })
     ]);
+    if (!vehicle) return res.status(409).json({ success: false,
+      message: 'This shuttle is temporarily unavailable for enrollment' });
 
     if (existing?.status === 'ACTIVE') {
       return res.status(409).json({
@@ -356,7 +402,14 @@ async function resolveKeyContext(account, key, riderId) {
 
   const raw = String(key || '').trim();
   if (!raw) return { error: { status: 400, message: 'Please provide an enrollment key' } };
-  const driverId = await findDriverIdByEnrollmentKey(raw);
+  const shuttleKeyId = await findShuttleIdByEnrollmentKey(raw);
+  const legacyTarget = shuttleKeyId ? null : await findLegacyEnrollmentTarget(raw);
+  const shuttleId = shuttleKeyId || legacyTarget?.shuttleId || null;
+  const shuttle = shuttleId ? await Shuttle.findById(shuttleId) : null;
+  if (shuttleId && (!shuttle || shuttle.status !== 'ACTIVE' || !shuttle.currentVehicleId || !shuttle.currentDriverId)) {
+    return { error: { status: 409, message: 'This shuttle is temporarily unavailable for enrollment' } };
+  }
+  const driverId = shuttle?.currentDriverId || legacyTarget?.driverId || null;
   const driver = driverId ? await Driver.findById(driverId) : null;
   if (!driver || driver.isActive === false) {
     recordFailure(account._id);
@@ -365,15 +418,24 @@ async function resolveKeyContext(account, key, riderId) {
   clearFailures(account._id);
 
   const [organization, vehicle, existingEnrollment] = await Promise.all([
-    driver.organization ? Organization.findById(driver.organization) : null,
-    Vehicle.findOne({ driverId: driver._id }).select('vehicleId vehicleName numberPlate vehicleType serviceType routeId').lean(),
-    DriverEnrollment.findOne({ studentId: rider._id, driverId: driver._id })
+    (shuttle?.organization || driver.organization)
+      ? Organization.findById(shuttle?.organization || driver.organization) : null,
+    shuttle
+      ? Vehicle.findOne({ _id: shuttle.currentVehicleId, isDeleted: false, isActive: { $ne: false }, maintenanceStatus: 'ACTIVE' })
+        .select('vehicleId vehicleName numberPlate vehicleType serviceType routeId').lean()
+      : Vehicle.findOne({ driverId: driver._id }).select('vehicleId vehicleName numberPlate vehicleType serviceType routeId').lean(),
+    shuttle
+      ? DriverEnrollment.findOne({ studentId: rider._id, shuttleId: shuttle._id })
+      : DriverEnrollment.findOne({ studentId: rider._id, driverId: driver._id, shuttleId: null })
   ]);
+  if (!vehicle) {
+    return { error: { status: 409, message: 'This shuttle is temporarily unavailable for enrollment' } };
+  }
   const organizationProfile = organization
     ? await RiderOrganizationProfile.findOne({ studentId: rider._id, organizationId: organization._id })
     : null;
 
-  return { raw, rider, driver, organization, vehicle, existingEnrollment, organizationProfile };
+  return { raw, rider, driver, shuttle, organization, vehicle, existingEnrollment, organizationProfile };
 }
 
 
@@ -405,6 +467,7 @@ exports.resolveEnrollmentKey = async (req, res, next) => {
         // Compatibility for clients released before rider-neutral terminology.
         student: rider,
         driver: driverSummary(context.driver, context.organization, context.vehicle, false),
+        shuttle: context.shuttle ? { _id: context.shuttle._id, name: context.shuttle.name } : null,
         schemaVersion: config.schemaVersion,
         fields: enabledFields,
         // createEnrollment refuses without a valid contact phone, but the phone
@@ -422,7 +485,7 @@ exports.resolveEnrollmentKey = async (req, res, next) => {
         },
         needsUpdate: Boolean(context.organizationProfile?.needsUpdate),
         existingEnrollment: context.existingEnrollment
-          ? enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle)
+          ? enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle, context.shuttle)
           : null
       }
     });
@@ -490,27 +553,32 @@ async function createEnrollment(req, { legacy = false } = {}) {
   }
 
   if (context.existingEnrollment?.status === 'ACTIVE') {
-    return { error: { status: 409, message: `${context.rider.fullName} is already enrolled with ${context.driver.name}`, data: enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle) } };
+    return { error: { status: 409, message: `${context.rider.fullName} is already enrolled with ${context.shuttle?.name || context.driver.name}`, data: enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle, context.shuttle) } };
   }
   if (context.existingEnrollment?.status === 'PENDING') {
     return {
       success: true,
       status: 200,
       message: `${context.rider.fullName}'s request is waiting for approval`,
-      data: enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle)
+      data: enrollmentSummary(context.existingEnrollment, context.driver, context.organization, context.vehicle, context.shuttle)
     };
   }
 
-  const requiredApproval = Boolean(context.driver.isPrivate);
+  const requiredApproval = context.shuttle
+    ? context.shuttle.enrollmentMode === 'APPROVAL'
+    : Boolean(context.driver.isPrivate);
   const status = requiredApproval ? 'PENDING' : 'ACTIVE';
   const enrollment = await DriverEnrollment.findOneAndUpdate(
-    { studentId: context.rider._id, driverId: context.driver._id },
+    context.shuttle
+      ? { studentId: context.rider._id, shuttleId: context.shuttle._id }
+      : { studentId: context.rider._id, driverId: context.driver._id, shuttleId: null },
     {
       $set: {
         userId: null,
         studentId: context.rider._id,
         driverId: context.driver._id,
-        managerId: context.driver.managerId || null,
+        shuttleId: context.shuttle?._id || null,
+        managerId: context.shuttle?.managerId || context.driver.managerId || null,
         status,
         requiredApproval,
         organizationProfileId: organizationProfile?._id || null,
@@ -528,8 +596,8 @@ async function createEnrollment(req, { legacy = false } = {}) {
     status: 201,
     message: requiredApproval
       ? `${context.rider.fullName}'s request was sent for approval.`
-      : `${context.rider.fullName} is now enrolled with ${context.driver.name}`,
-    data: enrollmentSummary(enrollment, context.driver, context.organization, context.vehicle)
+      : `${context.rider.fullName} is now enrolled with ${context.shuttle?.name || context.driver.name}`,
+    data: enrollmentSummary(enrollment, context.driver, context.organization, context.vehicle, context.shuttle)
   };
 }
 

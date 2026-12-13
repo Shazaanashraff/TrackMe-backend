@@ -3,6 +3,7 @@ const Vehicle = require('../models/Vehicle');
 const Route = require('../models/Route');
 const BoardingEvent = require('../models/BoardingEvent');
 const DriverEnrollment = require('../models/DriverEnrollment');
+const Shuttle = require('../models/Shuttle');
 const User = require('../models/User');
 const RiderProfile = require('../models/RiderProfile');
 const { verifyQr } = require('../utils/qrToken');
@@ -38,6 +39,7 @@ function eventPayload(event) {
     studentId: String(event.studentId),
     vehicleId: event.vehicleId,
     routeId: event.routeId,
+    shuttleId: event.shuttleId ? String(event.shuttleId) : null,
     type: event.type,
     timestamp: event.timestamp,
     tripId: event.tripId,
@@ -77,9 +79,10 @@ exports.scanBoarding = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'QR attendance is not enabled for this route' });
     }
 
+    const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id, currentDriverId: req.user._id, status: 'ACTIVE' });
     const activeEnrollment = await DriverEnrollment.exists({
       studentId: student._id,
-      driverId: req.user._id,
+      ...(shuttle ? { shuttleId: shuttle._id } : { driverId: req.user._id, shuttleId: null }),
       status: 'ACTIVE'
     });
     if (!activeEnrollment) {
@@ -136,6 +139,8 @@ exports.scanBoarding = async (req, res, next) => {
       vehicleId,
       routeId: vehicle.routeId,
       driverId: req.user._id,
+      shuttleId: shuttle?._id || null,
+      assignmentVersion: shuttle?.assignmentVersion ?? null,
       type,
       lat: validCoordinate(lat, -90, 90, 'lat'),
       lng: validCoordinate(lng, -180, 180, 'lng'),
@@ -237,7 +242,11 @@ exports.getBoardingRoster = async (req, res, next) => {
     // Enrollment used to be route-scoped (RouteMembership); it is now driver-scoped —
     // a passenger enrols with a specific driver by redeeming their enrollment key. See
     // DriverEnrollment / docs/modules/DRIVER.md.
-    const enrollments = await DriverEnrollment.find({ driverId: req.user._id, status: 'ACTIVE' })
+    const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id, currentDriverId: req.user._id, status: 'ACTIVE' });
+    const enrollments = await DriverEnrollment.find({
+      ...(shuttle ? { shuttleId: shuttle._id } : { driverId: req.user._id, shuttleId: null }),
+      status: 'ACTIVE'
+    })
       .populate('userId', 'name')
       .lean();
 

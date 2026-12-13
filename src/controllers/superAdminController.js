@@ -1,6 +1,7 @@
 const Manager = require('../models/Manager');
 const Driver = require('../models/Driver');
 const Vehicle = require('../models/Vehicle');
+const Shuttle = require('../models/Shuttle');
 const Booking = require('../models/Booking');
 const VehicleReview = require('../models/VehicleReview');
 const Route = require('../models/Route');
@@ -1132,18 +1133,18 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         return res.status(404).json({ success: false, message: 'Cannot approve delete: vehicle not found' });
       }
 
-      vehicle.isDeleted = true;
-      vehicle.isActive = false;
-      await vehicle.save();
+      // A pending request may predate an assignment. Recheck at approval time.
+      if (vehicle.driverId || await Shuttle.exists({ currentVehicleId: vehicle._id })) {
+        await releaseClaim();
+        return res.status(409).json({ success: false, message: 'Unassign this vehicle before approving deletion' });
+      }
 
-      // The vehicle's driver has nothing left to drive — leaving their account
-      // active is an orphaned live login with no vehicle behind it.
-      if (vehicle.driverId) {
-        await Driver.findByIdAndUpdate(vehicle.driverId, {
-          $set: { isActive: false, 'refreshToken.tokenHash': null, 'refreshToken.expiresAt': null }
-        });
-        // With the vehicle gone, so is the organization they had through it.
-        await refreshDriverOrganizations([vehicle.driverId]);
+      const deleted = await Vehicle.updateOne({ _id: vehicle._id, driverId: null, isDeleted: false }, {
+        $set: { isDeleted: true, isActive: false }
+      });
+      if (!deleted.matchedCount) {
+        await releaseClaim();
+        return res.status(409).json({ success: false, message: 'Vehicle assignment changed. Review it before approving deletion' });
       }
     }
 

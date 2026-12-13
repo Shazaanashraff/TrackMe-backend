@@ -48,6 +48,7 @@ const driverSchema = applyAccountFields(new mongoose.Schema({
     default: null,
     index: true
   },
+  retiredAt: { type: Date, default: null },
   // Whether redeeming this driver's enrollment key needs the manager's approval.
   // Public by default: holding the key is enough to enrol. When private, the key
   // only raises a request and the owning manager decides. See DriverEnrollment.

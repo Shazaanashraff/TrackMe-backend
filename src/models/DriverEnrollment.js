@@ -25,7 +25,15 @@ const driverEnrollmentSchema = new mongoose.Schema(
     driverId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Driver',
-      required: true,
+      default: null,
+      index: true
+    },
+    // Stable membership owner. New enrollments use this; driverId remains as a
+    // compatibility snapshot until existing mobile clients are retired.
+    shuttleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Shuttle',
+      default: null,
       index: true
     },
     // Denormalised from the driver so the manager's pending queue is a single
@@ -80,7 +88,16 @@ const driverEnrollmentSchema = new mongoose.Schema(
 
 // One record per passenger per driver. A second redeem of the same key updates this
 // row rather than stacking duplicates, so a passenger cannot flood the queue.
-driverEnrollmentSchema.index({ studentId: 1, driverId: 1 }, { unique: true });
+driverEnrollmentSchema.index({ studentId: 1, driverId: 1 }, {
+  name: 'legacy_driver_membership',
+  unique: true,
+  partialFilterExpression: { shuttleId: null, driverId: { $type: 'objectId' } }
+});
+driverEnrollmentSchema.index({ studentId: 1, shuttleId: 1 }, {
+  name: 'student_shuttle_membership',
+  unique: true,
+  partialFilterExpression: { shuttleId: { $type: 'objectId' } }
+});
 
 // The manager queue: pending first, newest first.
 driverEnrollmentSchema.index({ managerId: 1, status: 1, createdAt: -1 });

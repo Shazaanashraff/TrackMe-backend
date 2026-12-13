@@ -13,6 +13,9 @@ const driverEnrollmentKeySchema = new mongoose.Schema(
       required: true,
       unique: true
     },
+    // During migration, an already-distributed driver key stays attached to
+    // this shuttle even after its original driver moves elsewhere.
+    shuttleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shuttle', default: null, index: true },
     lookupHash: { type: String, required: true, unique: true, select: false },
     ciphertext: { type: String, required: true, select: false },
     iv: { type: String, required: true, select: false },

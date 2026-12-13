@@ -1,7 +1,9 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Vehicle = require('../models/Vehicle');
 const Driver = require('../models/Driver');
 const DriverEnrollment = require('../models/DriverEnrollment');
+const Shuttle = require('../models/Shuttle');
 const RiderProfile = require('../models/RiderProfile');
 const VehicleLiveLocation = require('../models/VehicleLiveLocation');
 const Route = require('../models/Route');
@@ -211,6 +213,11 @@ function registerLiveTracking(io, socket) {
       reason,
       at: new Date().toISOString()
     });
+    const vehicle = await Vehicle.findOne({ vehicleId, isDeleted: false }).select('_id').lean();
+    const shuttle = vehicle ? await Shuttle.findOne({ currentVehicleId: vehicle._id }).select('_id').lean() : null;
+    if (shuttle) io.to(`shuttle:${shuttle._id}`).emit('shuttle:status', {
+      shuttleId: String(shuttle._id), vehicleId, live, reason, at: new Date().toISOString()
+    });
   };
 
   socket.on('driver:start-tracking', async (data, callback) => {
@@ -232,6 +239,11 @@ function registerLiveTracking(io, socket) {
       // would let a driver enumerate the fleet.
       if (!vehicle) return callback?.(fail('VEHICLE_NOT_FOUND', 'Vehicle not found'));
 
+      const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id }).select('_id currentDriverId status assignmentVersion').lean();
+      if (shuttle && (shuttle.status !== 'ACTIVE' || String(shuttle.currentDriverId) !== String(socket.userId))) {
+        return callback?.(fail('SHUTTLE_UNAVAILABLE', 'This shuttle is not ready for a journey'));
+      }
+
       const vehicleId = vehicle.vehicleId;
       const startedAt = resolveStartedAt(data?.startedAt);
       const sessionId = crypto.randomUUID();
@@ -243,6 +255,8 @@ function registerLiveTracking(io, socket) {
       socket.data.trackedVehicles.set(vehicleId, {
         vehicleId,
         vehicleRef: vehicle._id,
+        shuttleId: shuttle?._id || null,
+        assignmentVersion: shuttle?.assignmentVersion ?? null,
         driverId: vehicle.driverId,
         managerId: vehicle.managerId || null,
         routeId: trip.routeId,
@@ -262,6 +276,8 @@ function registerLiveTracking(io, socket) {
         {
           $set: {
             vehicleRef: vehicle._id,
+            shuttleId: shuttle?._id || null,
+            assignmentVersion: shuttle?.assignmentVersion ?? null,
             driverId: vehicle.driverId,
             managerId: vehicle.managerId || null,
             routeId: trip.routeId,
@@ -329,6 +345,10 @@ function registerLiveTracking(io, socket) {
       if (!session) {
         const vehicle = await driverVehicle(requested, socket.userId);
         if (!vehicle) return callback?.(fail('VEHICLE_NOT_FOUND', 'Vehicle not found'));
+        const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id }).select('_id currentDriverId status assignmentVersion').lean();
+        if (shuttle && (shuttle.status !== 'ACTIVE' || String(shuttle.currentDriverId) !== String(socket.userId))) {
+          return callback?.(fail('SHUTTLE_UNAVAILABLE', 'This shuttle is not ready for a journey'));
+        }
         // A reconnect mid-shift keeps the shift's session id, so the stops already
         // announced to parents on this trip are not announced a second time.
         const running = await VehicleLiveLocation.findOne({ vehicleId: vehicle.vehicleId, live: true })
@@ -338,6 +358,8 @@ function registerLiveTracking(io, socket) {
         session = {
           vehicleId: vehicle.vehicleId,
           vehicleRef: vehicle._id,
+          shuttleId: shuttle?._id || null,
+          assignmentVersion: shuttle?.assignmentVersion ?? null,
           driverId: vehicle.driverId,
           managerId: vehicle.managerId || null,
           routeId: trip.routeId,
@@ -356,6 +378,15 @@ function registerLiveTracking(io, socket) {
       }
 
       const { vehicleId } = session;
+      if (session.shuttleId && !await Shuttle.exists({
+        _id: session.shuttleId,
+        currentVehicleId: session.vehicleRef,
+        currentDriverId: session.driverId,
+        assignmentVersion: session.assignmentVersion,
+        status: 'ACTIVE'
+      })) {
+        return callback?.(fail('ASSIGNMENT_CHANGED', 'Your shuttle assignment changed. End this journey and refresh.'));
+      }
       liveVehicles.adopt(socket.id, vehicleId);
 
       // Two live journeys and no choice yet: the first usable fix decides (the journey
@@ -417,7 +448,7 @@ function registerLiveTracking(io, socket) {
         throw err;
       }
 
-      io.to(roomFor(vehicleId)).emit('vehicle:update', {
+      const locationEvent = {
         vehicleId,
         routeId: update.routeId,
         vehicleName: session.vehicleName,
@@ -437,6 +468,10 @@ function registerLiveTracking(io, socket) {
         sessionId: session.sessionId,
         direction: session.direction || null,
         live: true
+      };
+      io.to(roomFor(vehicleId)).emit('vehicle:update', locationEvent);
+      if (session.shuttleId) io.to(`shuttle:${session.shuttleId}`).emit('shuttle:update', {
+        ...locationEvent, shuttleId: String(session.shuttleId)
       });
 
       // Off the ack path: the driver's app must not wait on parent notifications.
@@ -525,6 +560,68 @@ function registerLiveTracking(io, socket) {
       console.error('driver:stop-tracking failed:', error);
       return callback?.(fail('SERVER_ERROR', 'Could not stop tracking'));
     }
+  });
+
+  socket.on('shuttle:subscribe', async (data, callback) => {
+    try {
+      if (!rateLimit.check(socket.id, 'vehicle:subscribe')) return callback?.(fail('RATE_LIMITED', 'Slow down'));
+      const shuttleId = data?.shuttleId;
+      const riderId = data?.riderId || data?.studentId;
+      if (!mongoose.isValidObjectId(shuttleId)) return callback?.(fail('INVALID_INPUT', 'A shuttle is required'));
+      socket.data.watchingShuttles = socket.data.watchingShuttles || new Set();
+      if (socket.data.watchingShuttles.size >= MAX_SUBSCRIPTIONS_PER_SOCKET
+        && !socket.data.watchingShuttles.has(shuttleId)) {
+        return callback?.(fail('TOO_MANY_SUBSCRIPTIONS', 'Too many shuttles watched at once'));
+      }
+      const shuttle = await Shuttle.findOne({ _id: shuttleId, status: { $ne: 'ARCHIVED' } });
+      if (!shuttle) return callback?.(fail('SHUTTLE_NOT_FOUND', 'Shuttle not found'));
+      if (socket.userRole === 'user') {
+        const owned = riderId && await RiderProfile.exists({
+          _id: riderId, accountId: socket.userId, isActive: { $ne: false }
+        });
+        if (!owned) return callback?.(fail('RIDER_NOT_FOUND', 'Rider not found'));
+        const enrolled = await DriverEnrollment.exists({
+          studentId: riderId, shuttleId: shuttle._id, status: 'ACTIVE'
+        });
+        if (!enrolled) return callback?.(fail('NOT_ENROLLED', 'This rider is not enrolled with this shuttle'));
+      } else if (socket.userRole === 'admin') {
+        if (String(shuttle.managerId) !== String(socket.userId)) return callback?.(fail('FORBIDDEN', 'This shuttle belongs to another manager'));
+      } else if (socket.userRole === 'driver') {
+        if (String(shuttle.currentDriverId || '') !== String(socket.userId)) return callback?.(fail('FORBIDDEN', 'This is not your shuttle'));
+      } else if (socket.userRole !== 'super-admin') {
+        return callback?.(fail('FORBIDDEN', 'Not allowed to watch this shuttle'));
+      }
+
+      const [vehicle, driver] = await Promise.all([
+        shuttle.currentVehicleId ? Vehicle.findById(shuttle.currentVehicleId).lean() : null,
+        shuttle.currentDriverId ? Driver.findById(shuttle.currentDriverId).select('name isActive').lean() : null
+      ]);
+      const current = vehicle ? await VehicleLiveLocation.findOne({ vehicleId: vehicle.vehicleId }).lean() : null;
+      socket.join(`shuttle:${shuttleId}`);
+      socket.data.watchingShuttles.add(shuttleId);
+      const ready = Boolean(shuttle.status === 'ACTIVE' && vehicle?.isActive !== false
+        && vehicle?.maintenanceStatus === 'ACTIVE' && driver?.isActive !== false && vehicle && driver);
+      return callback?.({ success: true, data: {
+        shuttleId, name: shuttle.name, status: shuttle.status,
+        assignmentVersion: shuttle.assignmentVersion,
+        ready,
+        vehicleId: vehicle?.vehicleId || null,
+        vehicle: vehicle ? vehicleSummary(vehicle) : null,
+        driver: driver ? { _id: String(driver._id), name: driver.name } : null,
+        live: Boolean(ready && current?.live), location: ready && current?.live ? locationPayload(current) : null
+      } });
+    } catch (error) {
+      console.error('shuttle:subscribe failed:', error);
+      return callback?.(fail('SERVER_ERROR', 'Could not subscribe'));
+    }
+  });
+
+  socket.on('shuttle:unsubscribe', (data, callback) => {
+    const shuttleId = data?.shuttleId;
+    if (!mongoose.isValidObjectId(shuttleId)) return callback?.(fail('INVALID_INPUT', 'A shuttle is required'));
+    socket.leave(`shuttle:${shuttleId}`);
+    socket.data.watchingShuttles?.delete(shuttleId);
+    return callback?.({ success: true });
   });
 
   socket.on('vehicle:subscribe', async (data, callback) => {

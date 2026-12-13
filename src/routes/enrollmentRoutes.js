@@ -9,6 +9,7 @@ const {
   leaveEnrollment
 } = require('../controllers/enrollmentController');
 const { protect, requireUser } = require('../middleware/auth');
+const { getShuttleLive } = require('../controllers/liveLocationController');
 
 // Passenger-facing. Managers manage enrollment requests through /api/manager.
 // The household view lives on /api/profiles/household/enrollments.
@@ -20,6 +21,7 @@ router.post('/riders/:riderId', enrollRider);
 // Compatibility for clients released before rider-neutral terminology.
 router.post('/students/:studentId', enrollStudent);
 router.get('/mine', getMyEnrollments);
+router.get('/shuttles/:shuttleId/live', getShuttleLive);
 router.delete('/:id', leaveEnrollment);
 
 module.exports = router;

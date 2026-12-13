@@ -29,6 +29,8 @@ const vehicleLiveLocationSchema = new mongoose.Schema(
       ref: 'Vehicle',
       default: null
     },
+    shuttleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shuttle', default: null, index: true },
+    assignmentVersion: { type: Number, default: null },
     // Who was driving when this position was recorded. A vehicle can change
     // hands between shifts, so this is per-session rather than a mirror of
     // Vehicle.driverId.

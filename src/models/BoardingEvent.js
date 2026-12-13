@@ -28,6 +28,8 @@ const boardingEventSchema = new mongoose.Schema({
     ref: 'Driver',
     required: true
   },
+  shuttleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shuttle', default: null, index: true },
+  assignmentVersion: { type: Number, default: null },
   type: {
     type: String,
     enum: BOARDING_EVENT_TYPES,

@@ -3,8 +3,8 @@
 // can never read or edit another manager's drivers.
 const Driver = require('../models/Driver');
 const Vehicle = require('../models/Vehicle');
+const Shuttle = require('../models/Shuttle');
 const Organization = require('../models/Organization');
-const DriverEnrollmentKey = require('../models/DriverEnrollmentKey');
 const DriverEnrollment = require('../models/DriverEnrollment');
 const { isEmailRegistered } = require('../utils/accountRegistry');
 const {
@@ -28,6 +28,9 @@ const {
   publicOrganization
 } = require('../utils/organizations');
 const { refreshDriverOrganizations } = require('../utils/vehicleOrganization');
+const {
+  getShuttleEnrollmentKeyState, rotateShuttleEnrollmentKey, revertShuttleEnrollmentKey
+} = require('../utils/shuttleEnrollmentKey');
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -59,7 +62,7 @@ const sanitizeDriver = (driver, vehicle, organization) => ({
 const isSetupComplete = (driver, vehicle) => Boolean(driver.phoneNumber && vehicle);
 
 const findOwnedDriver = (managerId, driverId) =>
-  Driver.findOne({ _id: driverId, managerId });
+  Driver.findOne({ _id: driverId, managerId, retiredAt: null });
 
 // "Vehicle number" on the form is whatever the manager calls the bus: its
 // vehicle ID or its number plate.
@@ -120,7 +123,7 @@ exports.createOrganizationForManager = async (req, res, next) => {
 
 exports.getManagerDrivers = async (req, res, next) => {
   try {
-    const drivers = await Driver.find({ managerId: req.user._id })
+    const drivers = await Driver.find({ managerId: req.user._id, retiredAt: null })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -243,6 +246,10 @@ exports.createManagerDriver = async (req, res, next) => {
           message: `No vehicle numbered ${requestedVehicleNumber} in your fleet. Add it on the Vehicles page first.`
         });
       }
+      if (vehicle.driverId || await Shuttle.exists({ currentVehicleId: vehicle._id })) {
+        return res.status(409).json({ success: false,
+          message: 'This vehicle is already assigned. Create the driver without a vehicle, then use the Shuttles page to change the assignment.' });
+      }
     }
 
     const driver = await Driver.create({
@@ -274,12 +281,14 @@ exports.createManagerDriver = async (req, res, next) => {
     // Handed to the manager once, here, so they can pass it to the driver.
     // If key creation fails the driver is rolled back rather than left
     // half-provisioned with no way to enrol passengers.
-    let enrollmentKey;
-    try {
-      enrollmentKey = await ensureDriverEnrollmentKey(driver._id);
-    } catch (error) {
-      await Driver.deleteOne({ _id: driver._id });
-      throw error;
+    let enrollmentKey = null;
+    if (vehicle) {
+      try {
+        enrollmentKey = await ensureDriverEnrollmentKey(driver._id);
+      } catch (error) {
+        await Driver.deleteOne({ _id: driver._id });
+        throw error;
+      }
     }
 
     // Taking on a vehicle that already had a driver moves it off them, which
@@ -495,7 +504,18 @@ exports.getDriverEnrollmentKey = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Driver not found for this manager' });
     }
 
-    const state = await getDriverEnrollmentKeyState(driver._id);
+    const shuttle = await Shuttle.findOne({ currentDriverId: driver._id, status: 'ACTIVE' });
+    if (shuttle && (!shuttle.currentVehicleId || !await Vehicle.exists({ _id: shuttle.currentVehicleId,
+      isDeleted: false, isActive: true, maintenanceStatus: 'ACTIVE' }))) {
+      return res.status(409).json({ success: false, message: 'This shuttle is not ready to share its key' });
+    }
+    if (!shuttle && !await Vehicle.exists({ driverId: driver._id, isDeleted: false,
+      isActive: true, maintenanceStatus: 'ACTIVE' })) {
+      return res.status(409).json({ success: false, message: 'Assign the driver to a shuttle before sharing a key' });
+    }
+    const state = shuttle?.currentVehicleId
+      ? await getShuttleEnrollmentKeyState(shuttle._id)
+      : await getDriverEnrollmentKeyState(driver._id);
     return res.status(200).json({ success: true, data: state });
   } catch (error) {
     next(error);
@@ -509,7 +529,18 @@ exports.rotateDriverEnrollmentKey = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Driver not found for this manager' });
     }
 
-    const enrollmentKey = await rotateDriverEnrollmentKey(driver._id);
+    const shuttle = await Shuttle.findOne({ currentDriverId: driver._id, status: 'ACTIVE' });
+    if (shuttle && (!shuttle.currentVehicleId || !await Vehicle.exists({ _id: shuttle.currentVehicleId,
+      isDeleted: false, isActive: true, maintenanceStatus: 'ACTIVE' }))) {
+      return res.status(409).json({ success: false, message: 'This shuttle is not ready to share its key' });
+    }
+    if (!shuttle && !await Vehicle.exists({ driverId: driver._id, isDeleted: false,
+      isActive: true, maintenanceStatus: 'ACTIVE' })) {
+      return res.status(409).json({ success: false, message: 'Driver has no assigned shuttle' });
+    }
+    const enrollmentKey = shuttle?.currentVehicleId
+      ? await rotateShuttleEnrollmentKey(shuttle._id)
+      : await rotateDriverEnrollmentKey(driver._id);
     return res.status(200).json({
       success: true,
       message: 'Enrollment key replaced. The old key no longer works.',
@@ -530,7 +561,18 @@ exports.revertDriverEnrollmentKey = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Driver not found for this manager' });
     }
 
-    const enrollmentKey = await revertDriverEnrollmentKey(driver._id);
+    const shuttle = await Shuttle.findOne({ currentDriverId: driver._id, status: 'ACTIVE' });
+    if (shuttle && (!shuttle.currentVehicleId || !await Vehicle.exists({ _id: shuttle.currentVehicleId,
+      isDeleted: false, isActive: true, maintenanceStatus: 'ACTIVE' }))) {
+      return res.status(409).json({ success: false, message: 'This shuttle is not ready to share its key' });
+    }
+    if (!shuttle && !await Vehicle.exists({ driverId: driver._id, isDeleted: false,
+      isActive: true, maintenanceStatus: 'ACTIVE' })) {
+      return res.status(409).json({ success: false, message: 'Driver has no assigned shuttle' });
+    }
+    const enrollmentKey = shuttle?.currentVehicleId
+      ? await revertShuttleEnrollmentKey(shuttle._id)
+      : await revertDriverEnrollmentKey(driver._id);
     if (!enrollmentKey) {
       return res.status(409).json({
         success: false,
@@ -568,14 +610,17 @@ exports.deleteManagerDriver = async (req, res, next) => {
         message: `Unassign this driver from vehicle ${assignedVehicle.vehicleId} before deleting`
       });
     }
-
-    await DriverEnrollmentKey.deleteOne({ driverId: driver._id });
-    // Enrolled passengers and queued requests point at a driver that is about to
-    // stop existing, so they go with it rather than lingering as dead links.
-    await DriverEnrollment.deleteMany({ driverId: driver._id });
-    await driver.deleteOne();
-
-    return res.status(200).json({ success: true, message: 'Driver deleted successfully' });
+    if (await Shuttle.exists({ currentDriverId: driver._id })) {
+      return res.status(409).json({ success: false, message: 'Unassign this driver from their shuttle before retirement' });
+    }
+    if (await DriverEnrollment.exists({ driverId: driver._id, shuttleId: null,
+      status: { $in: ['ACTIVE', 'PENDING'] } })) {
+      return res.status(409).json({ success: false, message: 'Migrate this driver’s passenger enrollments before retirement' });
+    }
+    driver.isActive = false;
+    driver.retiredAt = new Date();
+    await driver.save();
+    return res.status(200).json({ success: true, message: 'Driver retired. Trip history is preserved.' });
   } catch (error) {
     next(error);
   }

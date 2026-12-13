@@ -21,7 +21,9 @@
     "test:integration": "jest",
     "migrate:identities": "node scripts/migrate-to-identities.js",
     "reconcile:vehicle-orgs": "node scripts/reconcile-vehicle-organizations.js",
-    "reconcile:vehicle-orgs:sandbox": "node scripts/reconcile-vehicle-organizations.js --sandbox"
+    "reconcile:vehicle-orgs:sandbox": "node scripts/reconcile-vehicle-organizations.js --sandbox",
+    "migrate:shuttles": "node scripts/migrate-shuttles.js",
+    "migrate:shuttles:sandbox": "node scripts/migrate-shuttles.js --sandbox"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

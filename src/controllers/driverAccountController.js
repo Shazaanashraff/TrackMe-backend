@@ -1,5 +1,8 @@
 const Driver = require('../models/Driver');
+const Shuttle = require('../models/Shuttle');
+const Vehicle = require('../models/Vehicle');
 const { ensureDriverEnrollmentKey } = require('../utils/enrollmentKey');
+const { getShuttleEnrollmentKeyState } = require('../utils/shuttleEnrollmentKey');
 
 // @desc    The signed-in driver's own enrollment key
 // @route   GET /api/driver/enrollment-key
@@ -18,8 +21,28 @@ exports.getMyEnrollmentKey = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Driver not found' });
     }
 
-    // Drivers created before keys existed have none until something asks, so
-    // this issues on first read rather than returning an empty card.
+    const shuttle = await Shuttle.findOne({ currentDriverId: driver._id, status: 'ACTIVE' })
+      .select('_id enrollmentMode currentVehicleId').lean();
+    if (shuttle) {
+      const readyVehicle = shuttle.currentVehicleId && await Vehicle.exists({ _id: shuttle.currentVehicleId,
+        isDeleted: false, isActive: true, maintenanceStatus: 'ACTIVE' });
+      if (!readyVehicle) {
+        return res.status(409).json({ success: false, message: 'This shuttle needs a vehicle before its key can be shared' });
+      }
+      const key = await getShuttleEnrollmentKeyState(shuttle._id);
+      return res.status(200).json({
+        success: true,
+        data: { enrollmentKey: key.enrollmentKey, isPrivate: shuttle.enrollmentMode === 'APPROVAL', shuttleId: shuttle._id }
+      });
+    }
+
+    // Old clients keep using their driver key until their manager migrates
+    // this account to a shuttle. Existing distributed keys remain valid.
+    const hasLegacyVehicle = await Vehicle.exists({ driverId: driver._id, isDeleted: false,
+      isActive: true, maintenanceStatus: 'ACTIVE' });
+    if (!hasLegacyVehicle) return res.status(409).json({
+      success: false, message: 'No shuttle assigned. Ask your manager to assign one before sharing a key.'
+    });
     const enrollmentKey = await ensureDriverEnrollmentKey(driver._id);
 
     return res.status(200).json({

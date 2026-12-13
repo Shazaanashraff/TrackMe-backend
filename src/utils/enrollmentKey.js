@@ -172,11 +172,18 @@ const findDriverIdByEnrollmentKey = async (value) => {
   return record ? record.driverId : null;
 };
 
+const findLegacyEnrollmentTarget = async (value) => {
+  const record = await DriverEnrollmentKey.findOne({ lookupHash: lookupHash(value) })
+    .select('driverId shuttleId');
+  return record ? { driverId: record.driverId, shuttleId: record.shuttleId || null } : null;
+};
+
 module.exports = {
   normalizeEnrollmentKey,
   ensureDriverEnrollmentKey,
   getDriverEnrollmentKeyState,
   rotateDriverEnrollmentKey,
   revertDriverEnrollmentKey,
-  findDriverIdByEnrollmentKey
+  findDriverIdByEnrollmentKey,
+  findLegacyEnrollmentTarget
 };

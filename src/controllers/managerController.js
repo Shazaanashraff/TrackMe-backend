@@ -5,6 +5,7 @@ const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
 const Route = require('../models/Route');
 const Organization = require('../models/Organization');
 const Driver = require('../models/Driver');
+const Shuttle = require('../models/Shuttle');
 const { formatPlate, isValidPlate, PLATE_FORMAT_MESSAGE } = require('../utils/numberPlate');
 const { plateConflict } = require('../utils/vehiclePlateGuard');
 const { createProvisionalRoute } = require('../utils/customRoute');
@@ -242,6 +243,14 @@ exports.updateManagerVehicle = async (req, res, next) => {
     }
     delete updateData.organizationId;
     delete updateData.organizationCategory;
+
+    const assignedShuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id }).select('organization routeId');
+    if (assignedShuttle && (
+      (changingOrganization && String(updateData.organization || '') !== String(assignedShuttle.organization || ''))
+      || (updateData.routeId !== undefined && String(updateData.routeId || '') !== String(assignedShuttle.routeId || ''))
+    )) {
+      return res.status(409).json({ success: false, message: 'Change this service’s organization or route on the Shuttles page' });
+    }
 
     if (updateData.vehicleType) {
       updateData.vehicleType = String(updateData.vehicleType).toUpperCase();
@@ -575,6 +584,9 @@ exports.requestVehicleDelete = async (req, res, next) => {
     const vehicle = await getManagedVehicleByVehicleId(req.user._id, req.params.vehicleId);
     if (!vehicle) {
       return res.status(404).json({ success: false, message: 'Vehicle not found for this manager' });
+    }
+    if (vehicle.driverId || await Shuttle.exists({ currentVehicleId: vehicle._id })) {
+      return res.status(409).json({ success: false, message: 'Unassign this vehicle from its shuttle before requesting deletion' });
     }
 
     const existingPendingDelete = await ManagerVehicleRequest.findOne({

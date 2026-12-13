@@ -21,6 +21,8 @@ const DriverTripSchema = new mongoose.Schema({
     required: true,
     index: true
   },
+  shuttleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shuttle', default: null, index: true },
+  assignmentVersion: { type: Number, default: null },
   tripId: {
     type: String,
     required: true,

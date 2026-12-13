@@ -7,6 +7,7 @@
 const Vehicle = require('../models/Vehicle');
 const Driver = require('../models/Driver');
 const DriverEnrollment = require('../models/DriverEnrollment');
+const Shuttle = require('../models/Shuttle');
 const RiderProfile = require('../models/RiderProfile');
 const VehicleLiveLocation = require('../models/VehicleLiveLocation');
 
@@ -98,6 +99,39 @@ exports.getVehicleLive = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+// The passenger reads a stable shuttle, so a replacement vehicle appears at
+// this same URL without requiring a new enrollment or a guessed vehicle ID.
+exports.getShuttleLive = async (req, res, next) => {
+  try {
+    const shuttle = await Shuttle.findOne({ _id: req.params.shuttleId, status: { $ne: 'ARCHIVED' } }).lean();
+    if (!shuttle) return res.status(404).json({ success: false, message: 'Shuttle not found' });
+    const riderId = req.query.riderId;
+    const owned = riderId && await RiderProfile.exists({
+      _id: riderId, accountId: req.user._id, isActive: { $ne: false }
+    });
+    if (!owned) return res.status(404).json({ success: false, message: 'Rider not found' });
+    const enrolled = await DriverEnrollment.exists({
+      studentId: riderId, shuttleId: shuttle._id, status: 'ACTIVE'
+    });
+    if (!enrolled) return res.status(403).json({ success: false, message: 'This rider is not enrolled with this shuttle' });
+    const [vehicle, driver] = await Promise.all([
+      shuttle.currentVehicleId ? Vehicle.findById(shuttle.currentVehicleId).lean() : null,
+      shuttle.currentDriverId ? Driver.findById(shuttle.currentDriverId).select('name isActive').lean() : null
+    ]);
+    const current = vehicle ? await VehicleLiveLocation.findOne({ vehicleId: vehicle.vehicleId }).lean() : null;
+    const ready = Boolean(shuttle.status === 'ACTIVE' && vehicle?.isActive !== false
+      && vehicle?.maintenanceStatus === 'ACTIVE' && driver?.isActive !== false && vehicle && driver);
+    return res.json({ success: true, data: {
+      shuttleId: String(shuttle._id), name: shuttle.name, status: shuttle.status,
+      ready,
+      vehicleId: vehicle?.vehicleId || null,
+      live: Boolean(ready && current?.live), location: ready && current?.live ? locationPayload(current) : null,
+      vehicle: vehicle ? vehicleSummary(vehicle) : null,
+      driver: driver ? { _id: String(driver._id), name: driver.name } : null
+    } });
+  } catch (error) { next(error); }
 };
 
 // @desc    Every vehicle in the caller's fleet with its current position.

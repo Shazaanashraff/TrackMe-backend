@@ -1,5 +1,6 @@
 const DriverTrip = require('../models/DriverTrip');
 const Vehicle = require('../models/Vehicle');
+const Shuttle = require('../models/Shuttle');
 
 /**
  * GET /api/driver/trips
@@ -109,10 +110,14 @@ const logTrip = async (req, res) => {
     }
 
     const tripId = `TRIP-${new Date().getTime()}-${vehicleId.slice(-4)}`;
+    const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id, currentDriverId: driverId })
+      .select('_id assignmentVersion').lean();
 
     const trip = new DriverTrip({
       driverId,
       vehicleId,
+      shuttleId: shuttle?._id || null,
+      assignmentVersion: shuttle?.assignmentVersion ?? null,
       tripId,
       routeId,
       journeyDate: new Date(journeyDate),
