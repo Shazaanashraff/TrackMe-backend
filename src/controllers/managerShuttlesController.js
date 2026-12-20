@@ -59,12 +59,18 @@ exports.getManagerShuttles = async (req, res, next) => {
     const shuttles = await populate(Shuttle.find({ managerId: req.user._id, status: { $ne: 'ARCHIVED' } })
       .sort({ createdAt: -1 })).lean();
     const counts = shuttles.length ? await DriverEnrollment.aggregate([
-      { $match: { shuttleId: { $in: shuttles.map((s) => s._id) }, status: 'ACTIVE' } },
-      { $group: { _id: '$shuttleId', count: { $sum: 1 } } }
+      { $match: { shuttleId: { $in: shuttles.map((s) => s._id) }, status: { $in: ['ACTIVE', 'PENDING'] } } },
+      { $group: {
+        _id: '$shuttleId',
+        riderCount: { $sum: { $cond: [{ $eq: ['$status', 'ACTIVE'] }, 1, 0] } },
+        pendingCount: { $sum: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] } }
+      } }
     ]) : [];
-    const byId = new Map(counts.map((row) => [id(row._id), row.count]));
+    const byId = new Map(counts.map((row) => [id(row._id), row]));
     return res.json({ success: true, assignmentEnabled: assignmentsEnabled(), data: shuttles.map((shuttle) => ({
-      ...publicShuttle(shuttle), riderCount: byId.get(id(shuttle._id)) || 0
+      ...publicShuttle(shuttle),
+      riderCount: byId.get(id(shuttle._id))?.riderCount || 0,
+      pendingCount: byId.get(id(shuttle._id))?.pendingCount || 0
     })) });
   } catch (error) { next(error); }
 };

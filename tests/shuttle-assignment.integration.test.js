@@ -212,6 +212,14 @@ test('manager HTTP onboarding creates a driver and a vehicle before pairing thro
   const { body } = await call('get', '/shuttles').expect(200);
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].ready, true);
+  assert.equal(body.data[0].pendingCount, 0);
+  const shuttleId = new mongoose.Types.ObjectId(body.data[0]._id);
+  await DriverEnrollment.collection.insertMany(['ACTIVE', 'PENDING', 'PENDING', 'REJECTED'].map(status => ({
+    shuttleId, studentId: oid(), status
+  })));
+  const counts = (await call('get', '/shuttles').expect(200)).body.data[0];
+  assert.equal(counts.riderCount, 1);
+  assert.equal(counts.pendingCount, 2);
   const key = await call('get', '/shuttles/' + body.data[0]._id + '/enrollment-key').expect(200);
   assert.match(key.body.data.enrollmentKey, /^TMS-/);
   await call('post', '/shuttles').send({ name: 'Manual service' }).expect(404);
