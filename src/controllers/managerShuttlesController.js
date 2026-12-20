@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Shuttle = require('../models/Shuttle');
+const Booking = require('../models/Booking');
 const Vehicle = require('../models/Vehicle');
 const Driver = require('../models/Driver');
 const Route = require('../models/Route');
@@ -9,6 +10,7 @@ const ManagerAuditLog = require('../models/ManagerAuditLog');
 const DriverEnrollmentKey = require('../models/DriverEnrollmentKey');
 const { resolveVehicleOrganization } = require('../utils/vehicleOrganization');
 const {
+  ensureShuttleKey,
   getShuttleEnrollmentKeyState,
   rotateShuttleEnrollmentKey,
   revertShuttleEnrollmentKey
@@ -67,49 +69,11 @@ exports.getManagerShuttles = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
-exports.createManagerShuttle = async (req, res, next) => {
-  if (!assignmentsEnabled()) return res.status(503).json({ success: false, message: 'Shuttles are not enabled for this deployment' });
-  try {
-    const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ success: false, message: 'Shuttle name is required' });
-    const enrollmentMode = req.body?.enrollmentMode || 'AUTOMATIC';
-    if (!['AUTOMATIC', 'APPROVAL'].includes(enrollmentMode)) {
-      return res.status(400).json({ success: false, message: 'Invalid enrollment mode' });
-    }
-    const organization = await resolveVehicleOrganization(req.body, req.user);
-    if (organization.error) {
-      return res.status(organization.error.status).json({ success: false, message: organization.error.message });
-    }
-    const routeId = String(req.body?.routeId || '').trim();
-    if (routeId) {
-      const route = await Route.findOne({
-        routeId, isDeleted: false,
-        $or: [{ managerId: null }, { managerId: req.user._id }]
-      }).select('serviceType').lean();
-      if (!route || (route.serviceType && route.serviceType !== organization.serviceType)) {
-        return res.status(400).json({ success: false, message: 'Route does not match this shuttle service' });
-      }
-    }
-    const shuttle = await Shuttle.create({
-      name, managerId: req.user._id,
-      organization: organization.organizationId,
-      serviceType: organization.serviceType,
-      routeId, enrollmentMode
-    });
-    await ManagerAuditLog.create({
-      managerId: req.user._id, actorId: req.user._id, actorRole: 'admin',
-      action: 'SHUTTLE_CREATED', entityType: 'SHUTTLE', entityId: id(shuttle._id),
-      metadata: { name, routeId }
-    });
-    return res.status(201).json({ success: true, data: publicShuttle(shuttle) });
-  } catch (error) { next(error); }
-};
-
 exports.updateManagerShuttle = async (req, res, next) => {
   if (!assignmentsEnabled()) return res.status(503).json({ success: false, message: 'Shuttles are not enabled for this deployment' });
   const input = req.body || {};
   if (!mongoose.isValidObjectId(req.params.shuttleId)) {
-    return res.status(404).json({ success: false, message: 'Shuttle not found' });
+    return res.status(404).json({ success: false, message: 'Service not found' });
   }
   const allowed = ['name', 'organizationId', 'organizationCategory', 'routeId', 'enrollmentMode', 'status', 'expectedVersion'];
   if (Object.keys(input).some((key) => !allowed.includes(key))) {
@@ -121,8 +85,8 @@ exports.updateManagerShuttle = async (req, res, next) => {
     await session.withTransaction(async () => {
       const shuttle = await Shuttle.findOne({ _id: req.params.shuttleId, managerId: req.user._id,
         status: { $ne: 'ARCHIVED' } }).session(session);
-      if (!shuttle) throw fail(404, 'Shuttle not found');
-      if (Number(input.expectedVersion) !== shuttle.assignmentVersion) throw fail(409, 'Shuttle changed. Refresh and try again.');
+      if (!shuttle) throw fail(404, 'Service not found');
+      if (Number(input.expectedVersion) !== shuttle.assignmentVersion) throw fail(409, 'Service changed. Refresh and try again.');
       const previous = { name: shuttle.name, organization: id(shuttle.organization),
         routeId: shuttle.routeId, enrollmentMode: shuttle.enrollmentMode, status: shuttle.status };
       if (input.name !== undefined) {
@@ -160,7 +124,7 @@ exports.updateManagerShuttle = async (req, res, next) => {
       if (changedService && shuttle.currentVehicleId) {
         const vehicle = await Vehicle.findById(shuttle.currentVehicleId).session(session);
         if (vehicle && await VehicleLiveLocation.exists({ vehicleId: vehicle.vehicleId, live: true }).session(session)) {
-          throw fail(409, 'End the live journey before changing shuttle settings');
+          throw fail(409, 'End the live journey before changing service settings');
         }
         if (vehicle) await Vehicle.updateOne({ _id: vehicle._id }, { $set: {
           organization: shuttle.organization, serviceType: shuttle.serviceType,
@@ -172,7 +136,7 @@ exports.updateManagerShuttle = async (req, res, next) => {
           organization: shuttle.organization
         } }, { session });
       }
-      if (changedService) shuttle.assignmentVersion += 1;
+      shuttle.assignmentVersion += 1;
       await shuttle.save({ session });
       await ManagerAuditLog.create([{
         managerId: req.user._id, actorId: req.user._id, actorRole: 'admin',
@@ -198,7 +162,7 @@ exports.updateShuttleAssignment = async (req, res, next) => {
   if (!assignmentsEnabled()) return res.status(503).json({
     success: false, message: 'Shuttle assignment changes are not enabled for this deployment'
   });
-  const { vehicleId, driverId, expectedVersions, reason } = req.body || {};
+  const { vehicleId, driverId, expectedVersions, reason, swap = false, enrollmentMode = 'AUTOMATIC' } = req.body || {};
   if (vehicleId === undefined || driverId === undefined || !isObjectId(vehicleId) || !isObjectId(driverId)) {
     return res.status(400).json({ success: false, message: 'Provide a vehicle and driver ID, or null to unassign' });
   }
@@ -212,9 +176,15 @@ exports.updateShuttleAssignment = async (req, res, next) => {
   let revokedDriverRooms = [];
   try {
     await session.withTransaction(async () => {
-      if (!mongoose.isValidObjectId(req.params.shuttleId)) throw fail(404, 'Shuttle not found');
-      const target = await Shuttle.findOne({ _id: req.params.shuttleId, managerId: req.user._id, status: { $ne: 'ARCHIVED' } }).session(session);
-      if (!target) throw fail(404, 'Shuttle not found');
+      const initial = req.params.initialVehicleId;
+      if (initial && (initial !== vehicleId || !driverId || swap || !['AUTOMATIC', 'APPROVAL'].includes(enrollmentMode))) {
+        throw fail(400, 'Choose an available vehicle, driver and enrollment policy');
+      }
+      if (!initial && !mongoose.isValidObjectId(req.params.shuttleId)) throw fail(404, 'Service not found');
+      let target = initial ? null : await Shuttle.findOne({
+        _id: req.params.shuttleId, managerId: req.user._id, status: { $ne: 'ARCHIVED' }
+      }).session(session);
+      if (!initial && !target) throw fail(404, 'Service not found');
 
       const vehicle = vehicleId
         ? await Vehicle.findOne({ _id: vehicleId, managerId: req.user._id, isDeleted: false }).session(session)
@@ -225,10 +195,20 @@ exports.updateShuttleAssignment = async (req, res, next) => {
       if (vehicleId && !vehicle) throw fail(404, 'Vehicle not found in your fleet');
       if (driverId && !driver) throw fail(404, 'Driver not found in your team');
       if (vehicle && (vehicle.isActive === false || vehicle.maintenanceStatus !== 'ACTIVE')) {
-        throw fail(409, 'This vehicle is not available for a shuttle');
+        throw fail(409, 'This vehicle is unavailable');
       }
       if (driver && driver.isActive === false) throw fail(409, 'This driver is disabled');
 
+      if (initial) {
+        if (vehicle.driverId || await Shuttle.exists({ currentVehicleId: vehicle._id }).session(session)) {
+          throw fail(409, 'This vehicle already has an assignment. Refresh the fleet.');
+        }
+        target = new Shuttle({
+          managerId: req.user._id, name: vehicle.vehicleName || vehicle.numberPlate,
+          serviceType: vehicle.serviceType, organization: vehicle.organization,
+          routeId: vehicle.routeId, dropRouteId: vehicle.dropRouteId, enrollmentMode
+        });
+      }
       const collisionFilters = [
         ...(vehicle ? [{ currentVehicleId: vehicle._id }] : []),
         ...(driver ? [{ currentDriverId: driver._id }] : [])
@@ -238,6 +218,12 @@ exports.updateShuttleAssignment = async (req, res, next) => {
         _id: { $ne: target._id },
         $or: collisionFilters
       }).session(session) : [];
+      if (initial && collisions.length) throw fail(409, 'Select an unassigned driver');
+      if (swap && (collisions.length !== 1 || !target.currentVehicleId || !target.currentDriverId
+        || !vehicle || !driver || !collisions[0].currentVehicleId || !collisions[0].currentDriverId
+        || (id(target.currentVehicleId) !== vehicleId && id(target.currentDriverId) !== driverId))) {
+        throw fail(409, 'Swap only one driver or vehicle between two complete services');
+      }
       const touched = [target, ...collisions];
       if (vehicle?.driverId && !touched.some((shuttle) =>
         id(shuttle.currentVehicleId) === id(vehicle._id))) {
@@ -251,7 +237,7 @@ exports.updateShuttleAssignment = async (req, res, next) => {
         }
       }
       for (const shuttle of touched) {
-        if (Number(expectedVersions[id(shuttle._id)]) !== shuttle.assignmentVersion) {
+        if (!initial && Number(expectedVersions[id(shuttle._id)]) !== shuttle.assignmentVersion) {
           throw fail(409, 'Assignments changed. Refresh and review the proposed move again.');
         }
       }
@@ -272,6 +258,23 @@ exports.updateShuttleAssignment = async (req, res, next) => {
         if (live) throw fail(409, 'End the live journey before changing an assignment');
       }
 
+      const changingVehicle = !initial && id(target.currentVehicleId) !== id(vehicle?._id);
+      if (changingVehicle) {
+        const today = new Date();
+        today.setUTCHours(0, 0, 0, 0);
+        if (await Booking.exists({ vehicleId: { $in: affectedVehicleIds },
+          status: { $in: ['PENDING_PAYMENT', 'CONFIRMED'] }, journeyDate: { $gte: today } }).session(session)) {
+          throw fail(409, 'Resolve upcoming seat bookings before changing vehicles');
+        }
+      }
+      if (swap) {
+        const previousVehicle = affectedVehicles.find((v) => id(v._id) === id(target.currentVehicleId));
+        if (!previousVehicle || previousVehicle.isDeleted || previousVehicle.isActive === false
+          || previousVehicle.maintenanceStatus !== 'ACTIVE' || !await Driver.exists({
+            _id: target.currentDriverId, managerId: req.user._id, isActive: true, retiredAt: null
+          }).session(session)) throw fail(409, 'Both assignments must be available to swap');
+      }
+
       // Free occupied assets first so the unique indexes can accept the new pair.
       for (const shuttle of collisions) {
         if (vehicle && id(shuttle.currentVehicleId) === id(vehicle._id)) shuttle.currentVehicleId = null;
@@ -284,6 +287,21 @@ exports.updateShuttleAssignment = async (req, res, next) => {
       target.assignmentVersion += 1;
       await target.save({ session });
 
+      if (swap) {
+        const other = collisions[0];
+        const previous = old.get(id(target._id));
+        if (changingVehicle) other.currentVehicleId = previous.vehicleId;
+        else other.currentDriverId = previous.driverId;
+        await other.save({ session });
+      }
+      for (const service of touched) {
+        const assigned = affectedVehicles.find((v) => id(v._id) === id(service.currentVehicleId));
+        if (assigned && assigned.seatCapacity && id(assigned._id) !== old.get(id(service._id)).vehicleId) {
+          const riders = await DriverEnrollment.countDocuments({ shuttleId: service._id, status: 'ACTIVE' }).session(session);
+          if (riders > assigned.seatCapacity) throw fail(409, 'The replacement vehicle has too few seats');
+        }
+        if (service.currentDriverId && service.currentVehicleId) await ensureShuttleKey(service._id, session);
+      }
       const after = new Map(touched.map((shuttle) => [id(shuttle._id), {
         vehicleId: id(shuttle.currentVehicleId), driverId: id(shuttle.currentDriverId), version: shuttle.assignmentVersion
       }]));
@@ -305,6 +323,8 @@ exports.updateShuttleAssignment = async (req, res, next) => {
         const assigned = touched.find((shuttle) => id(shuttle.currentVehicleId) === id(asset._id));
         await Vehicle.updateOne({ _id: asset._id }, { $set: {
           driverId: assigned?.currentDriverId || null,
+          customRouteEnabled: assigned ? Boolean(affectedVehicles.find((source) =>
+            id(source._id) === (old.get(id(assigned._id)).vehicleId || id(asset._id)))?.customRouteEnabled) : false,
           organization: assigned?.organization || null,
           serviceType: assigned?.serviceType || 'PUBLIC',
           routeId: assigned?.routeId || '',
@@ -338,7 +358,7 @@ exports.updateShuttleAssignment = async (req, res, next) => {
         managerId: req.user._id, actorId: req.user._id, actorRole: 'admin',
         action: 'SHUTTLE_ASSIGNMENT_CHANGED', entityType: 'SHUTTLE', entityId: id(shuttle._id),
         metadata: { before: old.get(id(shuttle._id)), after: after.get(id(shuttle._id)), reason: String(reason || '').trim() }
-      })), { session });
+      })), { session, ordered: true });
       changed = touched.map((shuttle) => ({ shuttleId: id(shuttle._id), ...after.get(id(shuttle._id)) }));
     });
 
@@ -376,7 +396,7 @@ exports.updateShuttleAssignment = async (req, res, next) => {
 async function withOwnedShuttle(req, res, next, action) {
   try {
     const shuttle = await owned(req);
-    if (!shuttle || shuttle.status === 'ARCHIVED') return res.status(404).json({ success: false, message: 'Shuttle not found' });
+    if (!shuttle || shuttle.status === 'ARCHIVED') return res.status(404).json({ success: false, message: 'Service not found' });
     return await action(shuttle);
   } catch (error) { return next(error); }
 }

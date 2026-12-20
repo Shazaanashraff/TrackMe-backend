@@ -37,7 +37,6 @@ const { getManagerAttendance } = require('../controllers/managerAttendanceContro
 const { getManagerFleetLive } = require('../controllers/liveLocationController');
 const {
   getManagerShuttles,
-  createManagerShuttle,
   updateManagerShuttle,
   updateShuttleAssignment,
   getShuttleKey,
@@ -61,7 +60,7 @@ router.use(protect, requireManager);
 
 router.get('/dashboard', getManagerDashboard);
 router.get('/shuttles', getManagerShuttles);
-router.post('/shuttles', createManagerShuttle);
+router.put('/vehicles/:initialVehicleId/assignment', updateShuttleAssignment);
 router.patch('/shuttles/:shuttleId', updateManagerShuttle);
 router.put('/shuttles/:shuttleId/assignment', updateShuttleAssignment);
 router.get('/shuttles/:shuttleId/enrollment-key', getShuttleKey);

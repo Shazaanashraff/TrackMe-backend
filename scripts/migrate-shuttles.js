@@ -95,7 +95,7 @@ async function apply(report) {
         await DriverEnrollment.updateMany({ driverId: vehicle.driverId, shuttleId: null }, {
           $set: { shuttleId: shuttle._id, managerId: vehicle.managerId }
         }, { session });
-        await DriverEnrollmentKey.updateOne({ driverId: vehicle.driverId }, {
+        await DriverEnrollmentKey.updateOne({ driverId: vehicle.driverId, shuttleId: null }, {
           $set: { shuttleId: shuttle._id }
         }, { session });
       });
