@@ -1,10 +1,10 @@
 # ETA & TRANSIT — TrackMe Backend
 
-ETA calculation, transit journey planning, Google Places proxying, and walking paths. The Google keys live here so they never ship in a client.
+Transit journey planning, Google Places proxying, and walking paths. The Google keys live here so they never ship in a client.
 
-**Status:** `IN-PROGRESS (doc)` — the Google-facing half (places, transit, walk, route line, **usage
-counting**) is documented below. The ETA calculation (`etaRoutes.js` / `etaController.js`) is still
-undocumented: read the source and extend §2/§5 when you next touch it.
+**Status:** `SHIPPED` — places, transit, walk, route line and **usage counting** are documented below.
+The old ETA endpoints (`etaRoutes.js` / `etaController.js`, `/api/eta`) were removed on 2026-08-04
+along with the old live-location model; the file name keeps "ETA" because client repos link to it.
 
 **Consumed by:** user-app (`services/api/routes.ts`, `hooks/routes/*`, `features/route-selection/*`),
 driver-app (`services/api/places.ts` — reverse geocode; currently no production caller), web-admin (none).

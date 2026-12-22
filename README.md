@@ -32,7 +32,7 @@ TrackMe/
 
 ## 1. Prerequisites
 
-- **Node.js** v18+ (tested on v24)
+- **Node.js** 20 (the version `package.json` `engines` and CI use)
 - **MongoDB** — Docker is easiest:
   `docker run -d --name trackme-mongo -p 27017:27017 mongo:7`
   (or a local `mongod`, or a MongoDB Atlas URI)
@@ -50,10 +50,10 @@ cp .env.example .env      # then fill in the values — see §3
 npm run dev               # nodemon, auto-reload, http://localhost:5000
 ```
 
-Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true }`.
+Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true, "mode": "primary", … }`.
 
-On first boot a **super-admin** is auto-created:
-`ShazaanAshraff@SuperAdmin.com` / `SuperAdmin@123`.
+On first boot, if no super-admin exists, one is created from `SUPERADMIN_EMAIL` /
+`SUPERADMIN_PASSWORD` in your `.env` (nothing is hardcoded — leave them unset to skip).
 
 ---
 
@@ -82,45 +82,54 @@ still works without the Google OAuth client IDs.
 
 ---
 
-## 4. Seed dummy data (Western Province)
+## 4. Seed dummy data
 
-Run **once**, with the backend connected to MongoDB:
+The easiest complete dataset (managers, drivers, vehicles, riders that can all sign in) is the
+**sandbox** database — see [`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md):
 
 ```bash
 cd TrackMe-backend
-npm run seed:wp               # 25 Western Province routes (2020 WP dataset)
+cp .env.sandbox.example .env.sandbox   # same JWT_SECRET as .env
+npm run seed:sandbox                    # wipe + reseed the sandbox database
+npm run dev:sandbox                     # second backend on :5001 against it
 ```
 
-> `npm run seed:manager-buses` (manager + 3 buses/route) no longer exists — the script behind it
-> created `Manager`/`Driver` documents directly with no `identityId`, which the identity model
-> (see `docs/modules/AUTH.md`) requires to log in. Create test managers/drivers/buses by hand
-> via WebAdmin until an identity-aware replacement is written. `seed:start-journeys` (below)
-> needs at least one bus to exist first.
+Route catalogue only, in your dev database:
 
 ```bash
-npm run seed:start-journeys   # activates 2 buses/route + starting positions
+npm run seed:wp               # 25 Western Province routes (2020 WP dataset)
+npm run seed:routes           # the wider Sri Lankan route set
+```
+
+> There is no dev-database seed for managers, drivers or vehicles: the old ones wrote
+> `Manager`/`Driver` documents directly with no `Identity`, which the identity model
+> (see `docs/modules/AUTH.md`) needs for sign-in, so they were removed. Create them in
+> WebAdmin, or use the sandbox seed above.
+
+To simulate drivers on duty (logs in as seeded drivers and broadcasts GPS over the socket, the
+same way the driver app does — needs the backend running and drivers/vehicles from the sandbox
+seed or equivalent):
+
+```bash
+npm run seed:start-journeys
 ```
 
 The DB is not in git — re-run these after resetting the database. To snap stops
-onto real bus stops (needs the Places key): `npm run snap:stops`, then restart
-the backend so the road-path cache recomputes.
+onto real bus stops (needs the Places key): `npm run snap:stops`.
 
 ---
 
 ## 5. Test accounts
 
-| Role | Email | Password | Used in |
-|------|-------|----------|---------|
-| Super-admin | `ShazaanAshraff@SuperAdmin.com` | `SuperAdmin@123` | WebAdmin |
-| Passenger (verified) | `passenger@trackme.com` | `Passenger@123` | UserApp |
+| Role | How to get one |
+|------|----------------|
+| Super-admin | Created on first boot from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` (see `docs/modules/AUTH.md`). |
+| Manager | Create from WebAdmin's Managers page (signed in as the super-admin). |
+| Driver | Create from WebAdmin as a manager; drivers sign in with their driver code. |
+| Passenger | Sign up in the UserApp. With no email service configured locally, set `ENABLE_DEV_OTP_ECHO=true` so the verification code comes back in the response. |
 
-The super-admin is auto-created on first boot from `SUPERADMIN_EMAIL`/`SUPERADMIN_PASSWORD`
-(see `docs/modules/AUTH.md`). The passenger account is pre-marked email-verified so login works
-without an email service (`RESEND_API_KEY` blank locally) — create it via UserApp sign-up.
-
-> The Manager/Driver rows that used to be here (`testadmin@mail.com`, `route.driver.001@bus.com`
-> …) came from `npm run seed:manager-buses`, which was removed — see the note in step 4. Create
-> a manager from WebAdmin's Managers page instead.
+The sandbox seed (`npm run seed:sandbox`) creates sign-in-ready managers, drivers and riders — see
+[`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md).
 
 ---
 
@@ -133,9 +142,8 @@ docker run -d --name trackme-mongo -p 27017:27017 mongo:7   # or: docker start t
 # 1. Backend                (http://localhost:5000)
 cd TrackMe-backend && npm install && npm run dev
 
-# 2. Seed data (once, after backend is up) — create a manager + buses via WebAdmin first,
-#    npm run seed:manager-buses was removed (see step 4)
-cd TrackMe-backend && npm run seed:wp && npm run seed:start-journeys
+# 2. Seed data (once, after backend is up) — see step 4
+cd TrackMe-backend && npm run seed:wp
 
 # 3. WebAdmin               (http://localhost:5173)
 cd TrackMe-WebAdmin && npm install && npm run dev
@@ -150,7 +158,7 @@ http://localhost:5000).
 
 ---
 
-## 8. Tests
+## 7. Tests
 
 ```bash
 cd TrackMe-backend
@@ -159,11 +167,13 @@ npm run test:integration   # jest + supertest against a dedicated trackme_test D
 ```
 
 Integration tests use a separate `trackme_test` database (override with
-`MONGODB_TEST_URI`) and clean up after themselves, so dev data is untouched.
+`MONGODB_TEST_URI`) and wipe it between tests, so never point it at a shared database. No
+local Mongo? `node scripts/start-mem-mongo.js` starts a throwaway in-memory one — see
+[`docs/guides/ADDING_A_TEST.md`](docs/guides/ADDING_A_TEST.md).
 
 ---
 
-## 9. Notes
+## 8. Notes
 
 - After restarting, log in fresh in the browser (stale localStorage tokens).
   `ACCESS_TOKEN_EXPIRES_IN=7d` locally keeps the live socket from dropping.

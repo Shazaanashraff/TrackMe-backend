@@ -48,7 +48,7 @@ const userSchema = applyAccountFields(new mongoose.Schema({
     type: [String],
     default: []
   },
-  // Account-scoped QR attendance pass (see docs/features/qr-attendance/QR_SYSTEM.md).
+  // Account-scoped QR attendance pass (see docs/modules/QR_ATTENDANCE.md).
   // One QR per profile — a managed profile gets its own pass, valid across every
   // route. Bumping qrTokenVersion instantly revokes every previously-issued pass
   // (used by the rotate/regenerate endpoint, and by soft-deleting a profile).

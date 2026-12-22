@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Wipes and re-seeds the SANDBOX database with fixtures for Developer Mode's manual
-// CRUD testing. See docs/modules/SANDBOX.md and DEVELOPER_MODE_PLAN.md work item 2.
+// CRUD testing. See docs/modules/SANDBOX.md.
 //
 // This script wipes collections, so it is guarded to be structurally incapable of
 // running against dev or prod: it refuses unless the connected database's name

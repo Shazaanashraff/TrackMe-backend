@@ -8,7 +8,7 @@ const User = require('../../../src/models/User');
 const { connectTestDb, clearTestDb, closeTestDb } = require('../db');
 
 // Every authenticated socket auto-joins `student:<userId>` on connect (see
-// docs/features/qr-attendance/QR_SYSTEM.md) — this is what lets the boarding
+// docs/modules/QR_ATTENDANCE.md) — this is what lets the boarding
 // scan endpoint's `io.to('student:<id>').emit('attendance:event', ...)` actually
 // reach the rider's own device, with no explicit client-side "join" step needed.
 

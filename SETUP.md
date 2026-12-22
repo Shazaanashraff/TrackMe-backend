@@ -14,7 +14,7 @@ TrackMe/
 
 ## 1. Prerequisites
 
-- **Node.js** v18+ (tested on v24)
+- **Node.js** 20 (matches `package.json` `engines` and CI)
 - **MongoDB** via Docker: `docker run -d --name trackme-mongo -p 27017:27017 mongo:7`
 - For headless web testing of the UserApp: `npx playwright install chromium`
 
@@ -39,7 +39,6 @@ Then fill in the Google keys:
 | `TrackMe-backend/.env` | `GOOGLE_GEOCODING_KEY` | Geocoding API (**billing enabled**) | reverse-geocode of dragged pins; falls back to `GOOGLE_PLACES_KEY` if unset |
 | `TrackMe-backend/.env` | `MAP_MATCH_URL` | OSRM map matcher | fits driver-recorded custom routes to roads (OpenStreetMap, no Google API). Defaults to the public demo server - development only; self-host OSRM/Valhalla before real use. Related: `MAP_MATCH_PROVIDER`, `MAP_MATCH_TIMEOUT_MS`, `CUSTOM_ROUTE_REQUIRED_RUNS`, `CUSTOM_ROUTE_MIN_POINTS`, `CUSTOM_ROUTE_MIN_METERS` |
 | `TrackMe-UserApp/.env` | `EXPO_PUBLIC_GOOGLE_MAPS_KEY` | Maps JavaScript API | **browser key** — ships in the client bundle; lock it down with an **HTTP-referrer restriction** (`http://localhost:8081/*`). Keep it separate from the server keys. |
-| `TrackMe-backend/.env` | `ROOM_KEY_SECRET`, `ROOM_KEY_PEPPER` | — (no Google API) | Private Routes room-key encryption/lookup. Generate real values for anything beyond local dev: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 
 > The Geocoding API requires an **active billing account** on its Google Cloud project (Places API New has a free tier; Geocoding does not). Restrict every key to just the API it needs and set a daily quota cap.
 
@@ -55,8 +54,9 @@ npm install
 npm run dev          # nodemon, http://localhost:5000
 ```
 
-Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true }`.
-On first boot a super-admin is auto-created (see Test accounts below).
+Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true, … }`.
+On first boot a super-admin is created from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` in your
+`.env`, if none exists yet (see Test accounts below).
 
 ---
 
@@ -67,20 +67,13 @@ cd TrackMe-backend
 npm run seed:wp               # 25 Western Province routes
 ```
 
-> `npm run seed:manager-buses` (manager + 3 buses/route) was removed — it created
-> `Manager`/`Driver` documents directly with no `identityId`, which the identity model
-> (`docs/modules/AUTH.md`) requires to log in. Create a manager + buses via WebAdmin instead;
-> `seed:start-journeys` below needs at least one bus to exist first.
+For managers, drivers, vehicles and riders that can all sign in, use the sandbox seed
+(`npm run seed:sandbox`, see `docs/modules/SANDBOX.md`) or create them in WebAdmin.
+(The old manager/driver/vehicle seeds were removed: they wrote accounts with no `Identity`,
+which cannot sign in — see `docs/modules/AUTH.md`.)
 
 ```bash
-npm run seed:start-journeys   # activates 2 buses/route with live positions
-```
-
-One-time migration for the Private Routes feature (backfills existing PRIVATE
-custom-route shuttles so they stay unlisted/unjoinable exactly as before):
-
-```bash
-node scripts/migrate-private-routes.js [--dry]
+npm run seed:start-journeys   # simulates drivers on duty over the socket (backend must be running)
 ```
 
 ---
@@ -109,20 +102,20 @@ cd TrackMe-UserApp && npx expo start --web --port 8081       # 4. userapp
 
 ---
 
-## 8. Test accounts (created by the seed scripts)
+## 7. Test accounts
 
-| Role | Email | Password | Used in |
-|------|-------|----------|---------|
-| Super-admin | `ShazaanAshraff@SuperAdmin.com` | `SuperAdmin@123` | WebAdmin |
-| Manager | `testadmin@mail.com` | `TestAdmin@123` | WebAdmin |
-| Passenger | `passenger@trackme.com` | `Passenger@123` | UserApp |
-| Drivers | `route.driver.001@bus.com` … | `Driver@123` | DriverApp |
+| Role | How to get one |
+|------|----------------|
+| Super-admin | Created on first boot from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` |
+| Manager | WebAdmin → Managers (as the super-admin) |
+| Driver | WebAdmin, as a manager; drivers sign in with their driver code |
+| Passenger | UserApp sign-up (set `ENABLE_DEV_OTP_ECHO=true` locally if no email service is configured) |
 
-> These are local dummy accounts that exist only in your own seeded database.
+> `npm run seed:sandbox` creates sign-in-ready accounts in the sandbox database instead.
 
 ---
 
-## 9. Tests
+## 8. Tests
 
 ```bash
 cd TrackMe-backend

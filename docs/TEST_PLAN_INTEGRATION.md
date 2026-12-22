@@ -2,7 +2,7 @@
 
 ## Test Harness
 - Runner: Jest + supertest
-- DB: dedicated Atlas test database via MONGODB_TEST_URI
+- DB: dedicated test database via MONGODB_TEST_URI (local or in-memory Mongo; never a shared one — suites wipe it)
 - Websocket: socket.io-client against in-process server
 - Cleanup: clear collections per suite and afterAll
 
@@ -23,17 +23,22 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | POST /api/auth/forgot-password/reset | valid reset, invalid token |
 | POST /api/auth/logout | valid token, invalid token |
 | PUT /api/auth/profile | update profile, invalid fields |
+| GET /api/auth/me, PUT /api/auth/avatar | read self, avatar upload |
+| POST /api/auth/change-password, /account-code, /delete-account | password change, account code, delete + cancel |
 
 ### User App Endpoints
 | Endpoint | Cases |
 |---|---|
-| GET /api/bus/routes | list routes, filter serviceType |
-| GET /api/bus/route/:routeId | list buses by route |
-| GET /api/bus/:busId | read bus by id |
-| GET /api/bus/list/all | pagination and filters |
+| GET /api/vehicle/routes | list routes, filter serviceType |
+| GET /api/vehicle/route/:routeId | list vehicles by route |
+| GET /api/vehicle/:vehicleId | read vehicle by id |
+| GET /api/vehicle/:vehicleId/live | live position, access rules |
+| GET /api/vehicle/list/all | pagination and filters |
+| GET /api/vehicle/stops, GET /api/vehicle/routes/plan | stop list, journey matching |
+| GET /api/vehicle/routes/:routeId/path, GET /api/vehicle/walk | stored line, walking path |
 | POST /api/bookings | create booking, no seats, invalid payload |
-| GET /api/bookings/bus/:busId/available-seats | date variations |
-| GET /api/bookings/bus/:busId/bookings | driver view list, role checks |
+| GET /api/bookings/vehicle/:vehicleId/available-seats | date variations |
+| GET /api/bookings/vehicle/:vehicleId/bookings | driver view list, role checks |
 | GET /api/bookings/user/my-bookings | pagination |
 | GET /api/bookings/admin/overview | admin summary and filters |
 | GET /api/bookings/:bookingId | access control |
@@ -46,20 +51,16 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | PUT /api/notifications/read-all | mark all |
 | DELETE /api/notifications/:id | delete |
 | DELETE /api/notifications/admin/cleanup | admin cleanup with role checks |
-| POST /api/eta/calculate | calculate ETA payload validation |
-| GET /api/eta/bus/:busId/route/:routeId | ETA calculation |
-| GET /api/eta/route/:routeId/all-buses | route ETAs |
-| POST /api/bus-reviews | create review |
-| GET /api/bus-reviews/bus/:busId | list reviews |
-| PUT /api/bus-reviews/:reviewId | update review |
-| DELETE /api/bus-reviews/:reviewId | delete review |
+| POST /api/vehicle-reviews | create review |
+| GET /api/vehicle-reviews/vehicle/:vehicleId | list reviews |
+| PUT /api/vehicle-reviews/:reviewId | update review |
+| DELETE /api/vehicle-reviews/:reviewId | delete review |
 
 ### Driver App Endpoints
 | Endpoint | Cases |
 |---|---|
-| POST /api/bus/register | removed 2026-12-11 (vehicles are created by managers only) |
-| GET /api/bus/my-bus | driver owns bus |
-| PUT /api/bus/:busId | update bus (driver) |
+| GET /api/vehicle/my-vehicle | driver's assigned vehicle |
+| GET /api/driver/enrollment-key | driver's own enrollment key |
 | GET /api/driver/trips | pagination |
 | GET /api/driver/trips/:tripId | trip details |
 | POST /api/driver/trips/log | system/admin logging path |
@@ -69,7 +70,6 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 |---|---|
 | GET /api/routes | read routes with filters |
 | GET /api/routes/stats/overview | route stats overview |
-| GET /api/routes/list/paginated | paginated route list |
 | GET /api/routes/:routeId | route details |
 | POST /api/routes | create route (admin) |
 | PUT /api/routes/:routeId | update route |
@@ -78,37 +78,45 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | GET /api/super-admin/dashboard | dashboard data |
 | GET /api/super-admin/operations | overview |
 | GET /api/super-admin/operations/:managerId | manager details |
-| GET /api/super-admin/bus-requests | list requests |
-| PATCH /api/super-admin/bus-requests/:requestId/review | approve/reject |
+| GET /api/super-admin/vehicle-requests | list requests |
+| PATCH /api/super-admin/vehicle-requests/:requestId/review | approve/reject |
 | GET /api/super-admin/audit-logs | audit listing |
+| GET/POST /api/super-admin/organizations | list/create organizations |
 | POST /api/super-admin/managers | create manager |
 | GET /api/super-admin/managers | list managers |
 | GET /api/super-admin/managers/:managerId | manager details |
 | PUT /api/super-admin/managers/:managerId | update manager |
 | PATCH /api/super-admin/managers/:managerId/status | toggle status |
+| DELETE /api/super-admin/managers/:managerId | delete manager |
 | PATCH /api/super-admin/managers/:managerId/reset-password | reset password |
-| PATCH /api/super-admin/managers/:managerId/assign-buses | assign buses |
+| PATCH /api/super-admin/managers/:managerId/assign-vehicles | assign vehicles |
 | GET /api/manager/dashboard | manager dashboard |
-| GET /api/manager/buses | manager buses |
-| GET /api/manager/buses/:busId | manager bus detail |
-| PUT /api/manager/buses/:busId | update manager bus |
-| POST /api/manager/bus-accounts | create bus account request |
-| PATCH /api/manager/bus-accounts/:busId/reset-password | reset bus account password |
-| POST /api/manager/buses/:busId/delete-request | request delete |
+| GET /api/manager/vehicles | manager vehicles |
+| GET /api/manager/vehicles/live | live fleet positions |
+| GET /api/manager/vehicles/:vehicleId | manager vehicle detail |
+| PUT /api/manager/vehicles/:vehicleId | update manager vehicle |
+| POST /api/manager/vehicle-accounts | create vehicle + driver account |
+| PATCH /api/manager/vehicle-accounts/:vehicleId/reset-password | reset vehicle account password |
+| POST /api/manager/vehicles/:vehicleId/delete-request | request delete |
 | GET /api/manager/requests | list manager requests |
-| GET /api/manager/buses/:busId/location | location history |
-| PUT /api/bus/:busId | update bus (admin) |
-| PATCH /api/bus/:busId/maintenance | maintenance toggle |
-| DELETE /api/bus/:busId | delete bus |
+| /api/manager/drivers/* | driver CRUD, password view/reset, enrollment key rotate/revert |
+| /api/manager/enrollment-requests/* | list, count, approve, reject, remove |
+| /api/manager/shuttles/* | list/create/update, assignment, enrollment key |
+| /api/manager/custom-routes/* | list, detail, confirm, record more, re-record |
+| GET /api/manager/attendance, PATCH /api/manager/routes/:routeId/qr | attendance rollup, QR toggle |
+| PUT /api/vehicle/:vehicleId | update vehicle (refuses vehicleId/serviceType/organization in the body) |
+| PATCH /api/vehicle/:vehicleId/maintenance | maintenance toggle |
+| DELETE /api/vehicle/:vehicleId | delete vehicle |
 
 ### Websocket Coverage
 | Flow | Cases |
 |---|---|
-| driver:start-tracking | marks bus active, joins room |
-| driver:location | valid coords saved + broadcast, invalid coords rejected |
-| driver:stop-tracking | marks bus inactive, broadcast status |
-| user:join-route / leave-route | join/leave rooms |
-| route:get-recent-locations | returns latest per active bus |
-| manager:join-bus / leave-bus | role gating and ownership |
-| cross-actor | driver update received by user and manager |
-| connection lifecycle | connection-success, auth rejection, disconnect cleanup |
+| driver:start-tracking | marks vehicle live, joins room |
+| driver:location | valid coords saved + broadcast as vehicle:update, invalid coords rejected |
+| driver:set-direction | switches pickup/drop journey, emits vehicle:direction |
+| driver:stop-tracking | marks vehicle offline, broadcasts vehicle:status |
+| vehicle:subscribe / vehicle:unsubscribe | rider enrolment and manager ownership gating, seeds current position |
+| shuttle:subscribe / shuttle:unsubscribe | rider enrolment, manager and driver ownership gating |
+| join-route / leave-route | QR attendance rooms |
+| cross-actor | driver update received by rider and manager |
+| connection lifecycle | connection-success, auth rejection, disconnect grace + stale sweep |

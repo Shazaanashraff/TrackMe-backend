@@ -1,6 +1,8 @@
 # DRIVER — TrackMe Backend
 
-Driver accounts and earnings.
+Driver accounts, the driver's own enrollment key, and trip history. (Earnings and payouts were
+removed on 2026-08-07; `DriverTrip` replaced `DriverEarnings` and still uses the
+`driverearnings` collection name.)
 
 **Status:** `PLANNED (doc)` — the code is shipped; **this document is not yet written**.
 Do not treat its absence as "no such feature". Read the source below, then fill this file in
@@ -9,7 +11,7 @@ of your next change here — that is the change protocol, not optional extra wor
 
 ## Source of truth until this doc exists
 
-`src/routes/driverEarningsRoutes.js`, `src/controllers/driverEarningsController.js`, `src/models/Driver.js`, `src/models/DriverEarnings.js`
+`src/routes/driverAccountRoutes.js`, `src/controllers/driverAccountController.js`, `src/routes/driverTripRoutes.js`, `src/controllers/driverTripController.js`, `src/models/Driver.js`, `src/models/DriverTrip.js`, `src/utils/driverCode.js`. Driver messages, absences and broadcasts under `/api/driver` are in [`COMMUNICATIONS.md`](COMMUNICATIONS.md); QR boarding under `/api/driver/boarding` is in [`QR_ATTENDANCE.md`](QR_ATTENDANCE.md); recording under `/api/driver/custom-routes` is in [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md).
 
 > **`Driver.organization` is a copy** (2026-12-11). It always equals the organization of the
 > vehicle the driver drives, or null with no vehicle. It is never set from a request: only

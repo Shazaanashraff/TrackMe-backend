@@ -1,4 +1,4 @@
-// Driver-facing QR scan endpoint — see docs/features/qr-attendance/QR_SYSTEM.md.
+// Driver-facing QR scan endpoint — see docs/modules/QR_ATTENDANCE.md.
 const Vehicle = require('../models/Vehicle');
 const Route = require('../models/Route');
 const BoardingEvent = require('../models/BoardingEvent');
@@ -13,7 +13,7 @@ const Notification = require('../models/Notification');
 // Debounce window: a repeat scan of the SAME type for the SAME rider on the SAME
 // vehicle within this many seconds is treated as a duplicate (idempotent replay, e.g.
 // a driver double-tapping or an offline-queue resend) rather than a new event.
-// Finalized default per todos/active/001-qr-attendance-foundation.md "Blocked" section.
+// Finalized default per todos/complete/001-qr-attendance-foundation.md "Blocked" section.
 const DEBOUNCE_SECONDS = Number(process.env.QR_SCAN_DEBOUNCE_SECONDS) || 30;
 
 function dayTripId(vehicleId, at = new Date()) {
