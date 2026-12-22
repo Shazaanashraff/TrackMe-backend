@@ -1,6 +1,6 @@
 # CRUD Edge Cases & Test Guidance
 
-This document lists required edge-case tests for all major CRUD surfaces (Auth, Bookings, Buses, Routes, Notifications, ETA, DriverTrips, Reviews) and specifies expectations for responses, error codes, and E2E behaviours. Use `backend/tests/mock.json` as canonical fixture data; stress-test TTL is set to 86400 seconds (1 day) via `meta.ttl_seconds`.
+This document lists edge-case tests worth writing for the main CRUD surfaces (Auth, Bookings, Vehicles, Routes, Notifications, DriverTrips, Reviews). It is **guidance**, not the current contract: today an error response is `{ success: false, message, code? }` (see `src/middleware/errorHandler.js`), and only some endpoints set a machine `code`. Assert what the endpoint actually returns, and build fixtures with `tests/integration/factories.js`.
 
 Principles
 - Always assert shape: JSON response includes `code` (string), `message` (human), and optional `details` (object/array) on errors.
@@ -20,7 +20,7 @@ Auth / Login
 - Tests: unit test controller validation; integration test full login flow and token usage; E2E test UI login, token persistence, token expiry handling.
 
 Bookings (create/read/update/delete)
-- Create: missing userId/busId -> 400 `BOOKING_VALIDATION_ERROR`
+- Create: missing vehicleId -> 400
 - Create: seat already taken -> 409 `BOOKING_CONFLICT`
 - Create: invalid seat number (negative, zero, >capacity) -> 422
 - Read: invalid id format -> 400; not found -> 404
@@ -29,10 +29,10 @@ Bookings (create/read/update/delete)
 - Large payloads and extra fields: ignored but should validate types
 - Tests: unit test validation and service logic; integration test concurrent booking attempts and DB constraint behaviors; E2E test booking flow and UI feedback for failure codes.
 
-Buses
+Vehicles
 - Create/update: invalid routeId -> 422 or 400
 - Read list: pagination edge (page=0, page>max) -> 400/empty list
-- Delete: bus with active bookings -> 409 or prevented; expected code `BUS_DELETE_CONFLICT`
+- Delete: vehicle with active bookings -> 409 or prevented
 - Tests: validate schema enforcement, broadcast side-effects (socket events) on updates.
 
 Routes
@@ -45,17 +45,15 @@ Notifications
 - Fetch single: not found -> 404
 - Admin cleanup: permissions -> 403 for non-admin; idempotent DELETE -> 200
 
-ETA Calculation (POST /api/eta/calculate)
-- Invalid coordinates or missing fields -> 400
-- Extremely large distances or nonsensical inputs -> validate 422 or fallback error
-- Timeouts: the service should return 503 if downstream routing service times out; tests must stub/timeout dependencies
+Transit / Places (Google proxy)
+- Missing or too-short input -> 400, no upstream call
+- Upstream timeout or missing key -> 503; tests must stub the Google call
 
-Driver Earnings
-- Create/log-trip: missing driverId or malformed amounts -> 400
-- Currency mismatches: validate currency format -> 422
+Driver trips (POST /api/driver/trips/log)
+- Missing or malformed fields -> 400
 
 Reviews
-- Rate-limits on reviews per user/bus -> 429
+- Rate-limits on reviews per user/vehicle -> 429
 - Invalid rating values (0, 6) -> 422
 
 Common Edge Cases Across CRUD
@@ -70,11 +68,11 @@ Common Edge Cases Across CRUD
 - Ensure tests assert both HTTP status and structured error `code` and `message`.
 
 Test Implementation Notes
-- Use `backend/tests/mock.json` for deterministic payloads. Load fixtures before test runs; clear DB after each test or use transactional test DB where possible.
+- Build fixtures with `tests/integration/factories.js`; the suites clear the test DB between tests (`tests/integration/db.js`).
 - Integration tests (Jest + supertest): spin a test server, stub external dependencies (maps, routing), assert DB state after operations, and verify socket broadcasts with `socket.io-client` when relevant.
 - Unit tests: mock DB models (Mongoose) and test controllers/services in isolation; assert thrown errors map to standard error responses.
 - E2E (Playwright): assert UI maps API error `code` -> shown user message; test token expiry/refresh and retry flows.
-- Stress tests: run high concurrency booking flows using load tools (k6 or artillery). Use `meta.ttl_seconds` = 86400 for fixture expiry in stress harness. Validate DB cleanup post-run.
+- Stress tests: run high concurrency booking flows using load tools (k6 or artillery). Validate DB cleanup post-run.
 
 Assertions expected in every test
 - HTTP status
@@ -83,4 +81,4 @@ Assertions expected in every test
 - Socket emissions (when applicable)
 
 How to extend
-- When adding new endpoints, append the endpoint and the CRUD edge-case rows to this file and to `backend/docs/project/TEST_PLAN_INTEGRATION.md` (if present) so the integration matrix stays authoritative.
+- When adding new endpoints, append the endpoint and the CRUD edge-case rows to this file and to `docs/TEST_PLAN_INTEGRATION.md` so the integration matrix stays authoritative.

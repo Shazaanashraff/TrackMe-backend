@@ -30,4 +30,4 @@ Express + Mongoose + Socket.IO backend for the bus-tracking system.
 - Any feature or behavior change must add unit tests for new or changed helpers and utilities.
 - Any CRUD or websocket change must add or update integration tests.
 - Add a new row in docs/TESTING_GUIDE.md for every changed behavior.
-- Keep test:unit and test:integration green before marking work done.
+- Keep `npm test` (smoke) and `npm run test:integration` (jest: unit + integration) green before marking work done.

@@ -9,7 +9,7 @@ const { signQr, verifyQr } = require('../../src/utils/qrToken');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const { createManager, createRider, createDriver } = require('./factories');
 
-// QR Attendance — see docs/features/qr-attendance/QR_SYSTEM.md and
+// QR Attendance — see docs/modules/QR_ATTENDANCE.md and
 // todos/complete/001-qr-attendance-foundation.md. The QR pass is account-scoped
 // (one per rider, reusable on every route) with NO route gate at issuance; the
 // manager's per-route `qrEnabled` toggle only gates whether a driver's scan on

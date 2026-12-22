@@ -188,7 +188,7 @@ app.use('/api/manager', managerRoutes);
 app.use('/api/vehicle-reviews', vehicleReviewRoutes);
 app.use('/api/places', placesRoutes);
 app.use('/api/transit', transitRoutes);
-// QR Attendance (see docs/features/qr-attendance/QR_ATTENDANCE_PLAN.md)
+// QR Attendance (see docs/modules/QR_ATTENDANCE.md)
 app.use('/api/qr', qrRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/driver/boarding', driverBoardingRoutes);
@@ -200,8 +200,8 @@ app.use('/api/app-releases', appReleaseRoutes);
 
 // Health check endpoint (services receiving requests = keep-alive friendly).
 // mode/dbName let the Developer page's sandbox badge reflect what the server actually
-// connected to, rather than trusting the client-side toggle (see DEVELOPER_MODE_PLAN.md
-// safety rail 6) — a client-side bug can never make prod look like sandbox this way.
+// connected to, rather than trusting the client-side toggle (see docs/modules/SANDBOX.md) —
+// a client-side bug can never make prod look like sandbox this way.
 app.get('/health', (req, res) => {
   const dbName = mongoose.connection?.name || null;
   const mode = dbName && dbName.toLowerCase().includes('sandbox') ? 'sandbox' : 'primary';

@@ -59,6 +59,8 @@ time). It exists so a replayed offline buffer can be told apart from a fresh fix
 |---|---|---|---|
 | `vehicle:subscribe` | `{ vehicleId, riderId? }` | `{ success, data: { vehicleId, live, location, vehicle, atStop, driver } }` or `{ success:false, code, error }` | `atStop` is `null`, or `{ stopOrder, stopName, lat, lng, since, forYou }` when a custom route's shuttle is waiting at a stop right now (so a parent who opens the app late still sees it). `riderId` is **required** when `socket.userRole === 'user'`. Serves rider and manager through one handler, branching on role — see §5. Joins the room and seeds the current position in one round trip; there is no separate "get recent locations" call. |
 | `vehicle:unsubscribe` | `{ vehicleId }` | `{ success:true }` | |
+| `shuttle:subscribe` | `{ shuttleId, riderId? }` | `{ success, data: { shuttleId, name, status, assignmentVersion, ready, vehicleId, vehicle, driver, live, location } }` or `{ success:false, code, error }` | Watches a **stable shuttle** (`Shuttle` model) rather than one vehicle, so a replacement vehicle or driver keeps the same room. A rider must own `riderId` and hold an ACTIVE enrolment on the shuttle (`NOT_ENROLLED` otherwise); a manager only their own shuttles; a driver only the shuttle they currently drive. Shares the `vehicle:subscribe` rate limit and per-socket cap. See `docs/project/SHUTTLE_ASSIGNMENT_PLAN.md`. |
+| `shuttle:unsubscribe` | `{ shuttleId }` | `{ success:true }` | |
 
 Unchanged from before: `join-route`, `leave-route` — QR attendance only, untouched by this work.
 
@@ -76,6 +78,10 @@ Unchanged from before: `join-route`, `leave-route` — QR attendance only, untou
 | `vehicle:direction` | `vehicle:<vehicleId>` | `{ vehicleId, routeId, direction, at }` — the driver switched the trip to the vehicle's other custom-route journey; draw that route's line and stops |
 | `vehicle:departure` | `vehicle:<vehicleId>` | `{ vehicleId, stopOrder, stopName, lat, lng, at }` - it drove away from the stop it was waiting at, or the shift ended |
 | `vehicle:access-revoked` | `vehicle:<vehicleId>` | `{ vehicleId, riderId }` — emitted when a rider's ACTIVE enrolment is removed (`DELETE /api/enrollments/:id`); tells a watching socket to leave, since there is no other trigger that would make it stop |
+| `shuttle:update` | `shuttle:<shuttleId>` | the same payload as `vehicle:update`, plus `shuttleId` |
+| `shuttle:status` | `shuttle:<shuttleId>` | `{ shuttleId, vehicleId, live, reason, at }` — mirrors `vehicle:status` for the shuttle's current vehicle |
+| `shuttle:assignment` | `shuttle:<shuttleId>` | `{ shuttleId, vehicleId, driverId, version }` — a manager changed which vehicle/driver runs the shuttle |
+| `shuttle:access-revoked` | `shuttle:<shuttleId>` | `{ shuttleId, riderId }` — a rider's enrolment on the shuttle ended |
 | `error` | the socket | error channel |
 
 `vehicle:update` payload:

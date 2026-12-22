@@ -53,6 +53,8 @@ npm run test:integration  # jest (serial, maxWorkers:1, shared Mongo)
   redeploying — write the reverse script if the change isn't backward-compatible.
 - **Cold start:** the free tier spins down after ~15 min idle; the health check and an external
   uptime pinger keep it warm. A slow first request is expected, not a bug.
-- **Never commit secrets.** `JWT_SECRET`, `MONGODB_URI`, `CLIENT_ORIGINS` and the room-key
-  encryption key/pepper are dashboard-only. Rotating the room-key key invalidates existing private
-  route keys — see [`modules/PRIVATE_ROUTES.md`](../modules/PRIVATE_ROUTES.md) §8.
+- **Never commit secrets.** `JWT_SECRET`, `QR_JWT_SECRET`, `DRIVER_PASSWORD_KEY`, `MONGODB_URI`,
+  `CLIENT_ORIGINS` and `SUPERADMIN_PASSWORD` are dashboard-only. Rotating `QR_JWT_SECRET` voids
+  every rider's QR pass; rotating `DRIVER_PASSWORD_KEY` makes stored driver passwords unreadable to
+  managers (sign-in is unaffected); rotating `JWT_SECRET` also breaks existing enrollment keys unless
+  `DRIVER_ENROLLMENT_KEY_SECRET` is set.

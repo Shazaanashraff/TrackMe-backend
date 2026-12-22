@@ -13,8 +13,6 @@
     "seed:sandbox": "node scripts/seed-sandbox.js",
     "seed:routes": "node scripts/seed-sri-lankan-routes.js",
     "seed:wp": "node scripts/seed-wp-routes.js",
-    "seed:vehicles": "node scripts/seed-test-vehicles.js",
-    "seed:manager-vehicles": "node scripts/seed-manager-vehicles-per-route.js",
     "seed:start-journeys": "node scripts/start-two-vehicles-per-route.js",
     "snap:stops": "node scripts/snap-stops-to-vehiclestops.js",
     "test": "node --test tests/manager-workflow.smoke.test.js",

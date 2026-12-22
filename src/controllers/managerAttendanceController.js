@@ -1,4 +1,4 @@
-// Manager-facing attendance rollup — see docs/features/qr-attendance/QR_ATTENDANCE_PLAN.md.
+// Manager-facing attendance rollup — see docs/modules/QR_ATTENDANCE.md.
 const BoardingEvent = require('../models/BoardingEvent');
 const Route = require('../models/Route');
 const RiderProfile = require('../models/RiderProfile');

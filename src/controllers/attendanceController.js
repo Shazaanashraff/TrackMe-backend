@@ -1,5 +1,5 @@
 // Rider/manager-facing attendance read endpoints — see
-// docs/features/qr-attendance/QR_ATTENDANCE_PLAN.md.
+// docs/modules/QR_ATTENDANCE.md.
 const mongoose = require('mongoose');
 const BoardingEvent = require('../models/BoardingEvent');
 const Vehicle = require('../models/Vehicle');

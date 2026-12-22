@@ -613,18 +613,3 @@ exports.enrollStudent = async (req, res, next) => {
 // exported because older app versions still call /students/:studentId.
 exports.enrollRider = exports.enrollStudent;
 
-// Temporary compatibility endpoint for an app build released before the
-// student wizard. It enrolls the account's first migrated student without
-// enforcing newly-configured organization fields.
-
-// Compatibility for an app build released before the rider wizard: enrolls
-// without enforcing newly-configured organization fields. Named ...Legacy so
-// it no longer shadows the key-redemption handler above.
-exports.redeemEnrollmentKeyLegacy = async (req, res, next) => {
-  try {
-    const result = await createEnrollment(req, { legacy: true });
-    if (result.error) return res.status(result.error.status).json({ success: false, ...result.error });
-    return res.status(result.status).json({ success: true, message: result.message, data: result.data });
-  } catch (error) { next(error); }
-};
-

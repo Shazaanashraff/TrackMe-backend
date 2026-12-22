@@ -129,7 +129,7 @@ flowchart TD
 - `optionalAuth` hydrates `req.user` when a token is present but does not reject anonymous callers.
 - `requireRoles(...roles)` is the single role gate; the named exports are thin wrappers. Manager
   endpoints must **additionally** scope to owned resources (see
-  [`PRIVATE_ROUTES.md`](PRIVATE_ROUTES.md) §6) — a role check alone is not authorization.
+  [`ADMIN.md`](ADMIN.md)) — a role check alone is not authorization.
 - `protect` also sets `req.identityId` (the profile's own `identityId`, or `null`) — what
   [`PROFILES.md`](PROFILES.md)'s `requireOwnProfile` guards against a household-hijack with.
 - Login on an unverified account returns **403 `requiresVerification`**, deliberately distinct from

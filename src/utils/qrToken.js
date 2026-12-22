@@ -1,4 +1,4 @@
-// Rotating signed QR token utils — see docs/features/qr-attendance/QR_SYSTEM.md.
+// Rotating signed QR token utils — see docs/modules/QR_ATTENDANCE.md.
 // Signed with a DEDICATED secret (QR_JWT_SECRET), never the auth JWT_SECRET, so a leaked
 // QR token can never be replayed as (or forged into) an auth session token.
 const jwt = require('jsonwebtoken');
@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const RiderProfile = require('../models/RiderProfile');
 
 const QR_JWT_SECRET = process.env.QR_JWT_SECRET;
-// Moderate TTL — finalized default per todos/active/001-qr-attendance-foundation.md
+// Moderate TTL — finalized default per todos/complete/001-qr-attendance-foundation.md
 // "Blocked — finalize during implementation" section. Overridable for ops tuning.
 const QR_TOKEN_TTL = process.env.QR_TOKEN_TTL || '24h';
 
