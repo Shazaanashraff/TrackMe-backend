@@ -152,6 +152,7 @@ describe('POST /api/manager/vehicle-accounts', () => {
     const list = await request(app).get('/api/manager/vehicles').set(...auth());
     const vehicle = list.body.data.find((v) => v.vehicleId === res.body.data.vehicle.vehicleId);
     expect(vehicle.routeName).toBeNull();
+    expect(vehicle.dropRouteName).toBeNull();
   });
 
   it('leaves the new vehicle unassigned, ready to pair from Vehicles', async () => {

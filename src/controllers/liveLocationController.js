@@ -10,6 +10,7 @@ const DriverEnrollment = require('../models/DriverEnrollment');
 const Shuttle = require('../models/Shuttle');
 const RiderProfile = require('../models/RiderProfile');
 const VehicleLiveLocation = require('../models/VehicleLiveLocation');
+const Route = require('../models/Route');
 
 function locationPayload(doc) {
   if (!doc || doc.lat === null || doc.lng === null) return null;
@@ -24,12 +25,13 @@ function locationPayload(doc) {
   };
 }
 
-function vehicleSummary(vehicle) {
+function vehicleSummary(vehicle, routeName = '') {
   return {
     vehicleId: vehicle.vehicleId,
     vehicleName: vehicle.vehicleName || '',
     numberPlate: vehicle.numberPlate || '',
     routeId: vehicle.routeId || '',
+    routeName: routeName || '',
     serviceType: vehicle.serviceType || null
   };
 }
@@ -151,15 +153,21 @@ exports.getManagerFleetLive = async (req, res, next) => {
       return res.status(200).json({ success: true, data: [] });
     }
 
-    const [locations, drivers] = await Promise.all([
+    const [locations, drivers, routes] = await Promise.all([
       VehicleLiveLocation.find({ vehicleId: { $in: vehicles.map((v) => v.vehicleId) } }).lean(),
       Driver.find({ _id: { $in: vehicles.map((v) => v.driverId).filter(Boolean) } })
         .select('name')
+        .lean(),
+      // The route's name, so the tracking panel shows "Morning school run"
+      // rather than a raw route id.
+      Route.find({ routeId: { $in: [...new Set(vehicles.map((v) => v.routeId).filter(Boolean))] } })
+        .select('routeId routeName')
         .lean()
     ]);
 
     const locationByVehicle = new Map(locations.map((l) => [l.vehicleId, l]));
     const driverById = new Map(drivers.map((d) => [String(d._id), d]));
+    const routeNameById = new Map(routes.map((r) => [r.routeId, r.routeName]));
 
     const data = vehicles.map((vehicle) => {
       const current = locationByVehicle.get(vehicle.vehicleId);
@@ -168,7 +176,7 @@ exports.getManagerFleetLive = async (req, res, next) => {
         vehicleId: vehicle.vehicleId,
         live: Boolean(current?.live),
         location: locationPayload(current),
-        vehicle: vehicleSummary(vehicle),
+        vehicle: vehicleSummary(vehicle, routeNameById.get(vehicle.routeId)),
         driver: driver ? { _id: String(driver._id), name: driver.name } : null
       };
     });
