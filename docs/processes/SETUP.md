@@ -1,124 +1,127 @@
-# TrackMe — Local Setup (for collaborators)
+# Local setup — backend and the whole Track Me system
 
-Get the whole platform running locally. Four repos are cloned **side by side**:
+Get the API running on a new machine, then (optionally) the three apps against it. Deploy
+configuration is in [`RELEASING.md`](RELEASING.md); tests in [`../testing/README.md`](../testing/README.md).
+
+## 1. Repos
+
+The platform is four repos, cloned side by side:
+
+| Repo | Stack | Purpose | Local URL |
+|---|---|---|---|
+| [TrackMe-backend](https://github.com/Shazaanashraff/TrackMe-backend) | Node + Express + Mongoose + Socket.IO | REST API + realtime server | http://localhost:5000 |
+| [TrackMe-WebAdmin](https://github.com/Shazaanashraff/TrackMe-WebAdmin) | React 18 + Vite | Manager / super-admin portal | http://localhost:5173 |
+| [TrackMe-UserApp](https://github.com/Shazaanashraff/TrackMe-UserApp) | Expo (React Native, SDK 54) | Passenger app | http://localhost:8081 (web) |
+| [TrackMe-DriverApp](https://github.com/Shazaanashraff/TrackMe-DriverApp) | Expo (React Native) | Driver app | Expo Go / emulator |
 
 ```
 TrackMe/
-  ├─ TrackMe-backend\     Node + Express + Mongoose + Socket.IO   → http://localhost:5000
-  ├─ TrackMe-WebAdmin\    React 18 + Vite + MUI                   → http://localhost:5173
-  ├─ TrackMe-UserApp\     Expo (React Native, web)                → http://localhost:8081
-  └─ TrackMe-DriverApp\   Expo (React Native)                     → Expo Go / emulator
+  ├─ TrackMe-backend/
+  ├─ TrackMe-WebAdmin/
+  ├─ TrackMe-UserApp/
+  └─ TrackMe-DriverApp/
 ```
 
----
+## 2. Prerequisites
 
-## 1. Prerequisites
-
-- **Node.js** 20 (matches `package.json` `engines` and CI)
-- **MongoDB** via Docker: `docker run -d --name trackme-mongo -p 27017:27017 mongo:7`
-- For headless web testing of the UserApp: `npx playwright install chromium`
-
----
-
-## 2. Environment files (your own keys)
-
-Each `.env` is **gitignored** — create your own from the committed templates. **Use your own Google API keys** (don't commit or share keys in the repo).
-
-```bash
-# backend
-cp TrackMe-backend/.env.example TrackMe-backend/.env
-# userapp
-cp TrackMe-UserApp/.env.example TrackMe-UserApp/.env
-```
-
-Then fill in the Google keys:
-
-| File | Variable | Google API needed | Notes |
-|------|----------|-------------------|-------|
-| `TrackMe-backend/.env` | `GOOGLE_PLACES_KEY` | Places API (New) | **server-side only** — never expose to the client |
-| `TrackMe-backend/.env` | `GOOGLE_GEOCODING_KEY` | Geocoding API (**billing enabled**) | reverse-geocode of dragged pins; falls back to `GOOGLE_PLACES_KEY` if unset |
-| `TrackMe-backend/.env` | `MAP_MATCH_URL` | OSRM map matcher | fits driver-recorded custom routes to roads (OpenStreetMap, no Google API). Defaults to the public demo server - development only; self-host OSRM/Valhalla before real use. Related: `MAP_MATCH_PROVIDER`, `MAP_MATCH_TIMEOUT_MS`, `CUSTOM_ROUTE_REQUIRED_RUNS`, `CUSTOM_ROUTE_MIN_POINTS`, `CUSTOM_ROUTE_MIN_METERS` |
-| `TrackMe-UserApp/.env` | `EXPO_PUBLIC_GOOGLE_MAPS_KEY` | Maps JavaScript API | **browser key** — ships in the client bundle; lock it down with an **HTTP-referrer restriction** (`http://localhost:8081/*`). Keep it separate from the server keys. |
-
-> The Geocoding API requires an **active billing account** on its Google Cloud project (Places API New has a free tier; Geocoding does not). Restrict every key to just the API it needs and set a daily quota cap.
-
-WebAdmin and DriverApp need no `.env` (WebAdmin defaults to `http://localhost:5000`).
-
----
+- **Node.js 20** (`package.json` `engines` and CI use it).
+- **MongoDB**: `docker run -d --name trackme-mongo -p 27017:27017 mongo:7` (or a local `mongod`,
+  or an Atlas URI).
+- **Google Cloud keys** for the journey planner and maps (§4). Email/password sign-in works
+  without them.
+- For headless web testing of the UserApp: `npx playwright install chromium`.
 
 ## 3. Backend
 
 ```bash
 cd TrackMe-backend
 npm install
-npm run dev          # nodemon, http://localhost:5000
+cp .env.example .env          # fill in the values — §4
+git config core.hooksPath .githooks   # once per clone: pre-push docs check
+npm run dev                   # nodemon, http://localhost:5000
 ```
 
-Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true, … }`.
-On first boot a super-admin is created from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` in your
-`.env`, if none exists yet (see Test accounts below).
+Health check: http://localhost:5000/health → `{ "status": "ok", "isReady": true, "mode": "primary", … }`
+(`/ready` answers 202 `starting` until start-up finishes, then 200). On first boot, if no super-admin exists, one is
+created from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` (leave them unset to skip).
 
----
+## 4. Environment variables
 
-## 4. Seed the database (run once, backend connected to Mongo)
+`.env` files are gitignored; never commit one. Get keys from the project owner through a password
+manager (not email or chat), or create your own Google Cloud project. `.env.example` lists every
+variable with a comment; the ones that matter most:
+
+| Variable | Needed for | Notes |
+|---|---|---|
+| `MONGODB_URI`, `PORT` | everything | `.env.example`: `mongodb://localhost:27017/trackme`, `5000` |
+| `JWT_SECRET` | sign-in | also the fallback secret for enrollment keys |
+| `ACCESS_TOKEN_EXPIRES_IN`, `REFRESH_TOKEN_EXPIRES_IN`, `REMEMBER_ME_*` | session lengths | `ACCESS_TOKEN_EXPIRES_IN=7d` locally keeps the socket from dropping |
+| `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` | the first super-admin | created on boot if none exists |
+| `CLIENT_ORIGINS` | CORS | comma list of allowed origins; `*` (the example's value) allows all, for development |
+| `GOOGLE_PLACES_KEY` | places search, transit plan, route lines | server-side only; Places API (New) + Routes API |
+| `GOOGLE_GEOCODING_KEY` | drag-pin reverse geocode | needs billing; falls back to `GOOGLE_PLACES_KEY`, then free OpenStreetMap |
+| `GOOGLE_CLIENT_ID` | Google sign-in | |
+| `MAP_MATCH_URL`, `MAP_MATCH_PROVIDER`, `MAP_MATCH_TIMEOUT_MS`, `CUSTOM_ROUTE_REQUIRED_RUNS`, `CUSTOM_ROUTE_MIN_POINTS`, `CUSTOM_ROUTE_MIN_METERS` | driver-recorded custom routes | OSRM map matching (no Google); the default public demo server is for development only |
+| `QR_JWT_SECRET`, `QR_TOKEN_TTL`, `QR_SCAN_DEBOUNCE_SECONDS` | QR passes | rotating `QR_JWT_SECRET` voids every pass |
+| `RESEND_API_KEY`, `RESEND_FROM`, `SMTP_*` | email codes | Resend first, SMTP fallback; with neither set, `ENABLE_DEV_OTP_ECHO=true` returns codes in responses (never in production) |
+| `DRIVER_PASSWORD_KEY` | managers reading a driver's password | off when unset |
+| `DRIVER_ENROLLMENT_KEY_SECRET` | enrollment keys | falls back to `JWT_SECRET` |
+| `SHUTTLE_ASSIGNMENTS_ENABLED` | shuttle assignment in production | see [`SHUTTLE_ROLLOUT.md`](SHUTTLE_ROLLOUT.md) |
+| `ACCOUNT_DELETION_GRACE_DAYS` | rider account deletion | default 3 |
+| `SOCKET_DEBUG=1` | verbose Socket.IO logs | |
+
+UserApp needs `EXPO_PUBLIC_GOOGLE_MAPS_KEY` (Maps JavaScript API; a browser key that ships in the
+bundle — restrict it to `http://localhost:8081/*`). Without it the map shows "Map unavailable".
+WebAdmin and DriverApp need no `.env` locally (WebAdmin defaults to http://localhost:5000).
+
+## 5. Seed data
+
+The easiest complete dataset (managers, drivers, vehicles and riders that can all sign in) is the
+**sandbox** database — [`../modules/SANDBOX.md`](../modules/SANDBOX.md):
 
 ```bash
-cd TrackMe-backend
-npm run seed:wp               # 25 Western Province routes
+cp .env.sandbox.example .env.sandbox   # same JWT_SECRET as .env
+npm run seed:sandbox                   # wipe + reseed the sandbox database
+npm run dev:sandbox                    # second backend on :5001 against it
 ```
 
-For managers, drivers, vehicles and riders that can all sign in, use the sandbox seed
-(`npm run seed:sandbox`, see `docs/modules/SANDBOX.md`) or create them in WebAdmin.
-(The old manager/driver/vehicle seeds were removed: they wrote accounts with no `Identity`,
-which cannot sign in — see `docs/modules/AUTH.md`.)
+Route catalogue only, in your dev database:
 
 ```bash
-npm run seed:start-journeys   # simulates drivers on duty over the socket (backend must be running)
+npm run seed:wp        # 25 Western Province routes
+npm run seed:routes    # the wider Sri Lankan route set
+npm run snap:stops     # snap stops onto real bus stops (needs the Places key)
 ```
 
----
+There is no dev-database seed for managers, drivers or vehicles (the old ones wrote accounts with
+no `Identity`, which cannot sign in — [`../modules/AUTH.md`](../modules/AUTH.md)). Create them in
+WebAdmin, or use the sandbox. To simulate drivers on duty over the socket (backend running, drivers
+and vehicles from the sandbox seed): `npm run seed:start-journeys`.
 
-## 5. WebAdmin & UserApp
-
-```bash
-# WebAdmin (terminal)
-cd TrackMe-WebAdmin && npm install && npm run dev          # http://localhost:5173
-
-# UserApp web (terminal) — use --clear after changing .env so EXPO_PUBLIC_* re-inline
-cd TrackMe-UserApp && npm install && npx expo start --web --port 8081
-```
-
----
-
-## 6. Quick start (all together)
-
-```bash
-docker start trackme-mongo                                   # or the docker run above
-cd TrackMe-backend && npm run dev                            # 1. backend
-cd TrackMe-backend && npm run seed:wp && npm run seed:start-journeys   # 2. seed (once) — see step 4
-cd TrackMe-WebAdmin && npm run dev                           # 3. webadmin
-cd TrackMe-UserApp && npx expo start --web --port 8081       # 4. userapp
-```
-
----
-
-## 7. Test accounts
+## 6. Test accounts
 
 | Role | How to get one |
-|------|----------------|
-| Super-admin | Created on first boot from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` |
-| Manager | WebAdmin → Managers (as the super-admin) |
-| Driver | WebAdmin, as a manager; drivers sign in with their driver code |
-| Passenger | UserApp sign-up (set `ENABLE_DEV_OTP_ECHO=true` locally if no email service is configured) |
+|---|---|
+| Super-admin | Created on first boot from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD`. |
+| Manager | WebAdmin → Managers, signed in as the super-admin. |
+| Driver | WebAdmin, as a manager; drivers sign in with their driver code. |
+| Passenger | Sign up in the UserApp (`ENABLE_DEV_OTP_ECHO=true` locally if no mail service is set). |
 
-> `npm run seed:sandbox` creates sign-in-ready accounts in the sandbox database instead.
-
----
-
-## 8. Tests
+## 7. Run the whole system (4 terminals)
 
 ```bash
-cd TrackMe-backend
-npm test                 # smoke tests
-npm run test:integration # jest + supertest (uses a separate trackme_test DB)
+docker start trackme-mongo                                    # 0. MongoDB
+cd TrackMe-backend && npm run dev                             # 1. API, :5000
+cd TrackMe-backend && npm run seed:wp                         # 2. once — §5
+cd TrackMe-WebAdmin && npm install && npm run dev             # 3. :5173
+cd TrackMe-UserApp && npm install && npx expo start --web --port 8081   # 4. :8081 (--clear after .env changes)
 ```
+
+In the UserApp: hard-refresh, onboarding → Sign In → pick a route → Track Live.
+
+## 8. Notes
+
+- After restarting the backend, sign in again in the browser (stale stored tokens).
+- Run `git pull` before starting work — several people push to these repos.
+- Tests: `npm test` (smoke) and `npm run test:integration` (needs `MONGODB_TEST_URI`) — see
+  [`../testing/README.md`](../testing/README.md).

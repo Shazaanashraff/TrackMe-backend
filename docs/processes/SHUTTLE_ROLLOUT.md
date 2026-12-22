@@ -1,5 +1,8 @@
 # Moving existing vehicle and driver assignments to shuttles
 
+Runbook for `scripts/migrate-shuttles.js` and turning on `SHUTTLE_ASSIGNMENTS_ENABLED` in
+production. What shuttles are and their endpoints: [`../modules/SHUTTLES.md`](../modules/SHUTTLES.md).
+
 This migration operates on the entire database, across all managers. A manager login does not grant database access. Use an authorized database session with the intended MONGODB_URI configured. The migration otherwise loads the backend .env file. Never put a connection string in a ticket or commit.
 
 ## Before making changes

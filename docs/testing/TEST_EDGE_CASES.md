@@ -61,4 +61,4 @@ Assertions expected in every test
 - Socket emissions (when applicable)
 
 How to extend
-- When adding new endpoints, append the endpoint and the CRUD edge-case rows to this file and to `docs/TEST_PLAN_INTEGRATION.md` so the integration matrix stays authoritative.
+- When adding new endpoints, append the endpoint and the CRUD edge-case rows to this file and to `docs/testing/TEST_PLAN_INTEGRATION.md` so the integration matrix stays authoritative.

@@ -42,6 +42,15 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | PUT /api/notifications/read-all | mark all |
 | DELETE /api/notifications/:id | delete |
 
+### Rider enrolment, riders and places
+| Endpoint | Cases |
+|---|---|
+| POST /api/enrollments/resolve-key, POST /api/enrollments/riders/:riderId | valid key, unknown key, unavailable shuttle, throttle, form validation, contact phone |
+| POST /api/enrollments/redeem | legacy enrol, pending repeat, rejected re-request |
+| GET /api/enrollments/mine, DELETE /api/enrollments/:id | list, leave, other account's row |
+| /api/profiles/*, /api/riders/* | household CRUD, ownership, avatar reads |
+| /api/household/places/* | create, update, archive, other account's place |
+
 ### Driver App Endpoints
 | Endpoint | Cases |
 |---|---|
@@ -83,7 +92,7 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | GET /api/manager/requests | list manager requests |
 | /api/manager/drivers/* | driver CRUD, password view/reset, enrollment key rotate/revert |
 | /api/manager/enrollment-requests/* | list, count, approve, reject, remove |
-| /api/manager/shuttles/* | list/create/update, assignment, enrollment key |
+| /api/manager/shuttles/*, PUT /api/manager/vehicles/:initialVehicleId/assignment | list, update, first pairing, assignment/swap, enrollment key (covered by `node --test tests/shuttle-assignment.integration.test.js`; needs a replica set) |
 | /api/manager/custom-routes/* | list, detail, confirm, record more, re-record |
 | GET /api/manager/attendance, PATCH /api/manager/routes/:routeId/qr | attendance rollup, QR toggle |
 | PUT /api/vehicle/:vehicleId | update vehicle (refuses vehicleId/serviceType/organization in the body) |

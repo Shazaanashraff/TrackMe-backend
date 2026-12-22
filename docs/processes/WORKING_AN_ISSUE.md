@@ -44,13 +44,15 @@ npm run test:integration  # jest integration suite
 - Run every command listed in the issue's "Regression tests required" checklist.
 - That checklist is a **floor, not a ceiling** — if the change touches something it didn't
   anticipate (a new authz branch, an index invariant), add the test per
-  [`ADDING_A_TEST.md`](ADDING_A_TEST.md) and run it too.
+  [`ADDING_A_TEST.md`](../testing/ADDING_A_TEST.md) and run it too.
 - A response shape, status code, or socket payload changed → also confirm the consuming app
   (`user-app` / `driver-app` / `web-admin`) doc was updated, per §4 of `ADDING_A_FEATURE.md`.
 - Can't get a listed check green and the fix is genuinely out of scope for this issue? Say so in
   the PR body — don't merge around a red check or quietly drop it from the list.
 
 ## 4. Open the PR
+
+Branch names, PR description and merge rules for every PR: [`BRANCHING_AND_PRS.md`](BRANCHING_AND_PRS.md).
 
 ```bash
 gh pr create --title "<type>(<scope>): <summary>" --body "Closes #<N>
@@ -91,7 +93,7 @@ restate the regression checklist with boxes actually checked, not a bare "tests 
 - [ ] Branch `issue/<N>-<slug>`.
 - [ ] Change follows [`ADDING_A_FEATURE.md`](ADDING_A_FEATURE.md).
 - [ ] Every regression test in the issue's checklist ran green, plus anything
-      [`ADDING_A_TEST.md`](ADDING_A_TEST.md) called for on top of it.
+      [`ADDING_A_TEST.md`](../testing/ADDING_A_TEST.md) called for on top of it.
 - [ ] Cross-repo contract changes reflected in the consuming app's module doc.
 - [ ] PR body has `Closes #<N>` and the checked-off regression list.
 - [ ] CI green on the PR.

@@ -10,7 +10,7 @@ a doc, tests (**including authz failures**), and a change-log entry.
 ## 0. Orient
 
 - Find the module via [`CLAUDE.md`](../../CLAUDE.md) → "Where to look". New module? Copy
-  [`_MODULE_TEMPLATE.md`](_MODULE_TEMPLATE.md) → `docs/modules/<NAME>.md` and fill §1–4 as a design
+  [`templates/MODULE_TEMPLATE.md`](templates/MODULE_TEMPLATE.md) → `docs/modules/<NAME>.md` and fill §1–4 as a design
   sketch first.
 - Read its **API surface**, **Authorization**, and **Change protocol** sections.
 - Baseline green: `npm test && npm run test:integration`.
@@ -31,19 +31,23 @@ a doc, tests (**including authz failures**), and a change-log entry.
 
 ## 2. Test every changed behaviour
 
-Follow [`ADDING_A_TEST.md`](ADDING_A_TEST.md). Minimum for a new endpoint:
+Follow [`ADDING_A_TEST.md`](../testing/ADDING_A_TEST.md). Minimum for a new endpoint:
 - happy path,
 - each distinct failure status (400 / 401 / 403 / 404 / 409 / 429),
 - **the authorization failure** — wrong role *and* right role/wrong owner,
 - any concurrency invariant (duplicate submit, retry).
 
-Add the row in [`../TESTING_GUIDE.md`](../TESTING_GUIDE.md).
+Add the row in [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md).
 
 ## 3. Update the docs
 
-- The module doc: API surface, data model, side effects, gotchas, **Status**.
-- Cross-cutting assumption changed? Update it, per [`../QA_UPDATE_TRIGGERS.md`](../QA_UPDATE_TRIGGERS.md).
-- New module? Add it to [`CLAUDE.md`](../../CLAUDE.md) and [`../README.md`](../README.md).
+Every change updates its docs — the full list is [`DOCS_RULES.md`](DOCS_RULES.md):
+- the module doc of every module touched (API surface, key files, data model, rules, tests,
+  **Status**); a new module gets a doc from [`templates/MODULE_TEMPLATE.md`](templates/MODULE_TEMPLATE.md)
+  and an entry in `CLAUDE.md`, [`../README.md`](../README.md) and `scripts/check-docs.mjs`;
+- the [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) row for each new or changed test;
+- a process doc in this folder if how work gets done changed;
+- the [`../README.md`](../README.md) map if a doc was added, moved or removed.
 
 ## 4. Contract changes are cross-repo
 
@@ -60,6 +64,7 @@ npm test
 npm run test:integration
 ```
 - Append a [`../CHANGES.md`](../CHANGES.md) entry.
+- Open the PR per [`BRANCHING_AND_PRS.md`](BRANCHING_AND_PRS.md).
 - Push. The pre-push check ([`../../scripts/check-docs.mjs`](../../scripts/check-docs.mjs)) warns
   if `src/` changed without a `CHANGES.md` entry or the touched module's doc.
 

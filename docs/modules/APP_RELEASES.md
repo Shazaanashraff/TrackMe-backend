@@ -115,11 +115,11 @@ in-app automatic-update flow from `GET /latest`, so the extra push is redundant,
 | Integration | `tests/integration/app-releases.test.js` | Model validation (required fields, enum rejection); `GET /` returns only the latest active per `(app, platform)`; `GET /latest` 400s on bad/missing query params and returns `null` when nothing matches; `GET /history` requires super-admin + 400s on bad/missing `app`; `POST` requires super-admin (401/403 otherwise), validates required fields/enums, deactivates the prior active release for the same `(app, platform)` without disturbing other platforms, fires `notifyAppUpdateAvailable` for `platform:'ios'` only (mocked), and still 201s if the notification helper throws; `PATCH /:id` toggles `isActive` and 404s for an unknown id. |
 | Integration | `tests/integration/app-release-notify.test.js` | `notifyAppUpdateAvailable` against the real DB + a mocked Expo SDK: creates one `Notification` per `User`/`Driver` account with the right `recipientRole`/`title`/`message`/`data`/`priority`; sends one push per valid Expo token across those accounts; returns `{ notified, sent: 0, skipped: 'NO_TOKENS' }` when nobody has a token; returns `{ notified: 0, sent: 0 }` when the target collection is empty. |
 
-See [`ADDING_A_TEST.md`](../guides/ADDING_A_TEST.md) and the
-[`TESTING_GUIDE.md`](../TESTING_GUIDE.md) traceability row that must exist.
+See [`ADDING_A_TEST.md`](../testing/ADDING_A_TEST.md) and the
+[`TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) traceability row that must exist.
 
 ## 11. Change protocol
 
-See [`_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) §11. **This is a 4-way cross-repo
+See [`../processes/templates/MODULE_TEMPLATE.md`](../processes/templates/MODULE_TEMPLATE.md) §11. **This is a 4-way cross-repo
 contract** (backend + driver-app + user-app + web-admin) — any shape change here must be
 mirrored in all three consuming apps' module docs in the same change, not just this one.

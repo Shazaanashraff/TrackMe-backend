@@ -1,3 +1,7 @@
+> **Historical:** kept for the record of how stable shuttles were designed (December 2026); it may
+> not match the code. The shipped behaviour is in [`../modules/SHUTTLES.md`](../modules/SHUTTLES.md) and the
+> migration runbook in [`../processes/SHUTTLE_ROLLOUT.md`](../processes/SHUTTLE_ROLLOUT.md).
+
 # Stable shuttles and fleet assignment plan
 
 Status: implementation in progress, 2026-12-13. Scope: TrackMe backend, WebAdmin, UserApp, and DriverApp. Code is present locally. Production assignment changes remain disabled unless `SHUTTLE_ASSIGNMENTS_ENABLED=true`; no database migration or deployment has been applied.

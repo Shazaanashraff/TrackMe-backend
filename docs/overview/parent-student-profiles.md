@@ -1,6 +1,9 @@
 # Account and rider profiles
 
-Status: implemented 2026-08-13
+Status: implemented 2026-08-13. The decision still holds; the live contracts are in
+[`../modules/PROFILES.md`](../modules/PROFILES.md) and [`../modules/ENROLLMENTS.md`](../modules/ENROLLMENTS.md).
+Since this was written the login moved to an `Identity` (see [`../modules/AUTH.md`](../modules/AUTH.md)):
+read "account" below as the identity's primary `User` profile.
 
 ## Decision
 
@@ -29,14 +32,14 @@ Managers configure their own organization's form. Superadmins can override any o
 
 ## Compatibility and migration
 
-`npm run migrate:students` is dry-run by default. `npm run migrate:students -- --apply` creates one first student for every existing passenger, preserving the legacy user ObjectId so existing attendance references and QR identities remain resolvable. `--verify` reports remaining legacy enrollment references.
+`node scripts/migrate-student-profiles.js` is dry-run by default. `--apply` creates one first student for every existing passenger, preserving the legacy user ObjectId so existing attendance references and QR identities remain resolvable. `--verify` reports remaining legacy enrollment references.
 
-The backend temporarily keeps `/api/enrollments/redeem` for older app builds. It assigns the account's first migrated student and does not enforce newly introduced organization fields. New builds use resolve + student enrollment endpoints.
+The backend still keeps `/api/enrollments/redeem` (and `/api/enrollments/students/:studentId`) for older app builds. It assigns the account's first rider and does not enforce newly introduced organization fields. New builds use `/api/enrollments/resolve-key` + `/api/enrollments/riders/:riderId`.
 
 ## Security invariants
 
 - A parent cannot read or mutate another account's students or places.
 - A driver can record attendance only for an actively enrolled student assigned to that driver.
-- Managers see only enrollments belonging to their drivers.
+- Managers see only enrollments belonging to their own drivers and shuttles.
 - Organization response keys must come from the service-type catalog; unknown fields are rejected.
 - Switching students never rotates or replaces authentication credentials.

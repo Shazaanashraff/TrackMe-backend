@@ -92,6 +92,8 @@ Outbound HTTPS to `places.googleapis.com`, `maps.googleapis.com/maps/api/geocode
 | Unit | `tests/unit/google-api-usage.test.js` | counting success/non-2xx/network error, `{ok}` stand-in, cache hits, batched flush, retry after failed write, cost + hit-rate summary, rate override, days clamp, activity window, ring-buffer cap, no URL/key/coords in log |
 | Integration | `tests/integration/super-admin-diagnostics.test.js` | 401/403 on the usage endpoint; real calls through places/walk/transit are counted (transit = 2); stored route line = avoided call, zero fetches; totals survive a restart; no key/coords in the body |
 | Integration | `tests/integration/places-proxy.test.js` | proxy guards, 503 no-key, no key leak, reverse name derivation |
+| Unit (node --test, outside every npm script) | `tests/googleShortName.test.js` | reverse-geocode short name: road segment over a nearby address, "Road, Suburb" over a POI, no Plus Code. Run `node --test tests/googleShortName.test.js` |
+| Integration | `tests/integration/transit.test.js`, `tests/integration/route-path.test.js` | transit plan; stored route line |
 
 ## 11. Change protocol
 

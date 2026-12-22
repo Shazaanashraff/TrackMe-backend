@@ -1,7 +1,8 @@
 # <MODULE NAME> — TrackMe Backend
 
-> **Copy this file to `docs/modules/<NAME>.md` when documenting a module.**
-> Delete this quote block and every `<…>` placeholder. Keep the section order —
+> **Copy this file to `docs/modules/<NAME>.md` when documenting a module**, then add the doc to
+> `docs/README.md`, `CLAUDE.md` "Where to look" and the `MODULES` map in `scripts/check-docs.mjs`.
+> Doc paths below are written from the repo root; make them relative links once copied. Delete this quote block and every `<…>` placeholder. Keep the section order —
 > `CLAUDE.md` and `docs/README.md` assume it.
 >
 > This is the **backend variant** of the module template. The client apps use a
@@ -26,8 +27,9 @@
 | `GET` | `/api/…` | `protect` / `requireManager` / public | `xController.fn` | <…> |
 
 > Auth column must name the actual middleware from `src/middleware/auth.js`
-> (`protect`, `optionalAuth`, `requireRoles`, `requireDriver`, `requireUser`, `requireAdmin`,
-> `requireManager`, `requireSuperAdmin`). "Public" means no middleware — say so explicitly.
+> (`protect`, `optionalAuth`, `requireRoles`, `requireDriver`, `requireUser`,
+> `requireManagerOrAbove`, `requireManager`, `requireSuperAdmin`, `requireOwnProfile`,
+> `requirePrimaryProfile`). "Public" means no middleware — say so explicitly.
 
 ## 3. Key files (one job each)
 
@@ -90,8 +92,8 @@ genuinely nothing.>
 | Integration | `tests/integration/…` | <endpoint contracts + authz + error codes> |
 | WS | `tests/integration/ws/…` | <socket auth + event payloads> |
 
-See [`ADDING_A_TEST.md`](ADDING_A_TEST.md) and the
-[`TESTING_GUIDE.md`](../TESTING_GUIDE.md) traceability row that must exist.
+See `docs/testing/ADDING_A_TEST.md` and the
+`docs/testing/TESTING_GUIDE.md` traceability row that must exist.
 
 ## 11. Change protocol
 
@@ -100,7 +102,7 @@ Any change to this module must:
 2. Implement **route → middleware → controller → model** (no business logic in routes).
 3. Add/adjust tests for every changed behaviour, **including the authz failure cases**.
 4. Re-run green (`npm run test:integration`, `npm test`).
-5. Update **this doc** + the [`TESTING_GUIDE.md`](../TESTING_GUIDE.md) row, and append a
-   [`CHANGES.md`](../CHANGES.md) entry before pushing.
+5. Update **this doc** + the `docs/testing/TESTING_GUIDE.md` row, and append a
+   `docs/CHANGES.md` entry before pushing.
 6. **If a contract changed, update the consuming app's module doc too** (user-app / driver-app /
    web-admin) — a backend contract change is never backend-only.

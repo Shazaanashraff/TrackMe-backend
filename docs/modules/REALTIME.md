@@ -6,7 +6,7 @@ driver live-location broadcast + watch.
 **Status:** `SHIPPED`
 
 **Consumed by:** `driver-app` (location producer, `services/socket.ts`), `user-app` (location
-watcher, `services/socket.js` → [`LIVE_MAP.md`](../../../user-app/docs/modules/LIVE_MAP.md),
+watcher, `services/socket.js` → [`LIVE_MAP.md`](https://github.com/Shazaanashraff/TrackMe-UserApp/blob/main/docs/modules/LIVE_MAP.md),
 `MY_SHUTTLE.md`), `web-admin` (manager fleet watch, `src/lib/tracking-socket.js`).
 
 > Rewritten 2026-08-14 against the actual implementation. The previous version documented a
@@ -77,11 +77,14 @@ Unchanged from before: `join-route`, `leave-route` — QR attendance only, untou
 | `vehicle:arrival` | `vehicle:<vehicleId>` (`forYou: false`) and the `student:<riderId>` rooms of the households the stop belongs to (`forYou: true`) | `{ vehicleId, routeId, stopOrder, stopName, lat, lng, at, arrivalId, forYou }` - a custom route's shuttle has pulled up to a stop. A household's sockets get both; clients treat `forYou: true` as winning. See [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md) |
 | `vehicle:direction` | `vehicle:<vehicleId>` | `{ vehicleId, routeId, direction, at }` — the driver switched the trip to the vehicle's other custom-route journey; draw that route's line and stops |
 | `vehicle:departure` | `vehicle:<vehicleId>` | `{ vehicleId, stopOrder, stopName, lat, lng, at }` - it drove away from the stop it was waiting at, or the shift ended |
-| `vehicle:access-revoked` | `vehicle:<vehicleId>` | `{ vehicleId, riderId }` — emitted when a rider's ACTIVE enrolment is removed (`DELETE /api/enrollments/:id`); tells a watching socket to leave, since there is no other trigger that would make it stop |
+| `vehicle:access-revoked` | `vehicle:<vehicleId>` | `{ vehicleId, riderId }` — emitted when a rider's ACTIVE enrolment is removed (`DELETE /api/enrollments/:id`, or a manager's `DELETE /api/manager/enrollment-requests/:id`); tells a watching socket to leave, since there is no other trigger that would make it stop |
 | `shuttle:update` | `shuttle:<shuttleId>` | the same payload as `vehicle:update`, plus `shuttleId` |
 | `shuttle:status` | `shuttle:<shuttleId>` | `{ shuttleId, vehicleId, live, reason, at }` — mirrors `vehicle:status` for the shuttle's current vehicle |
 | `shuttle:assignment` | `shuttle:<shuttleId>` | `{ shuttleId, vehicleId, driverId, version }` — a manager changed which vehicle/driver runs the shuttle |
 | `shuttle:access-revoked` | `shuttle:<shuttleId>` | `{ shuttleId, riderId }` — a rider's enrolment on the shuttle ended |
+| `driver:assignment` | `driver:<driverId>` | `{ changedShuttles: [shuttleId] }` — a manager changed this driver's shuttle; refetch the vehicle and key (see [`SHUTTLES.md`](SHUTTLES.md)) |
+| `communication:event` | `account:<accountId>` / `driver:<driverId>` | message, absence and broadcast delivery — see [`COMMUNICATIONS.md`](COMMUNICATIONS.md) |
+| `server:shutdown` | every socket | `{ timestamp }` — sent once on SIGTERM/SIGINT before the HTTP server closes |
 | `error` | the socket | error channel |
 
 `vehicle:update` payload:
@@ -235,8 +238,9 @@ For a late joiner, a list screen, or a manager map's polling fallback:
 |---|---|---|---|
 | `GET` | `/api/vehicle/:vehicleId/live?riderId=` | `protect` | Same authorization as `vehicle:subscribe`, role-branched in the controller. `riderId` required for role `user`. Mounted above the bare `/:vehicleId` route. |
 | `GET` | `/api/manager/vehicles/live` | `protect`, `requireManager` | Every vehicle in the caller's fleet with its current position — the fleet itself is the authorization boundary. `vehicle.routeName` (since 2026-12-22) names the vehicle's route so the tracking panel shows a name, not an id. |
+| `GET` | `/api/enrollments/shuttles/:shuttleId/live?riderId=` | `protect`, `requireUser` | A shuttle's current vehicle position for a rider the caller owns who is enrolled on it: 404 unknown shuttle or rider, 403 not enrolled. `getShuttleLive`. |
 
-Both are pure reads; neither emits.
+All three are pure reads; none emits.
 
 ## 9. Not visible in the API surface
 
@@ -298,7 +302,7 @@ Both are pure reads; neither emits.
 
 ## 12. Change protocol
 
-See [`_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) §11. Socket event names and payloads are
+See [`../processes/templates/MODULE_TEMPLATE.md`](../processes/templates/MODULE_TEMPLATE.md) §11. Socket event names and payloads are
 a **cross-repo contract** — a change here must update
-[`user-app/docs/modules/LIVE_MAP.md`](../../../user-app/docs/modules/LIVE_MAP.md) and the
+[`user-app/docs/modules/LIVE_MAP.md`](https://github.com/Shazaanashraff/TrackMe-UserApp/blob/main/docs/modules/LIVE_MAP.md) and the
 driver-app's tracking docs in the same change.

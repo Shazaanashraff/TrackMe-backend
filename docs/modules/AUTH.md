@@ -5,7 +5,7 @@ profile/avatar, and the **Identity + role-profile model** with role-based guards
 
 **Status:** `SHIPPED`
 
-**Consumed by:** all three clients — `user-app` ([`docs/AUTH.md`](../../../user-app/docs/AUTH.md)),
+**Consumed by:** all three clients — `user-app` ([`docs/modules/AUTH.md`](https://github.com/Shazaanashraff/TrackMe-UserApp/blob/main/docs/modules/AUTH.md)),
 `driver-app`, `web-admin`.
 
 ---
@@ -248,10 +248,10 @@ flowchart TD
 | Unit | `tests/unit/account-deletion-grace.test.js` | `ACCOUNT_DELETION_GRACE_DAYS` parsing and `isDue`. |
 | Integration | `tests/integration/auth.test.js`, `identity-registry.test.js`, `account-registry.test.js` | register→verify→login, unverified 403 `requiresVerification`, refresh rotation, forgot/reset chain, profile + avatar (incl. oversize rejection), role-guard 401/403 matrix, duplicate-email register (`canSignIn`). |
 
-Canonical matrix: [`../TEST_PLAN_INTEGRATION.md`](../TEST_PLAN_INTEGRATION.md) and
-[`../project/TEST_EDGE_CASES.md`](../project/TEST_EDGE_CASES.md).
+Canonical matrix: [`../testing/TEST_PLAN_INTEGRATION.md`](../testing/TEST_PLAN_INTEGRATION.md) and
+[`../testing/TEST_EDGE_CASES.md`](../testing/TEST_EDGE_CASES.md).
 
 ## 11. Change protocol
 
-See [`_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) §11. Auth touches **all three clients** —
+See [`../processes/templates/MODULE_TEMPLATE.md`](../processes/templates/MODULE_TEMPLATE.md) §11. Auth touches **all three clients** —
 a token/response-shape change must update every consuming app's auth doc in the same change.
