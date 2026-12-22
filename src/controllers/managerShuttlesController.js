@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const Shuttle = require('../models/Shuttle');
-const Booking = require('../models/Booking');
 const Vehicle = require('../models/Vehicle');
 const Driver = require('../models/Driver');
 const Route = require('../models/Route');
@@ -265,14 +264,6 @@ exports.updateShuttleAssignment = async (req, res, next) => {
       }
 
       const changingVehicle = !initial && id(target.currentVehicleId) !== id(vehicle?._id);
-      if (changingVehicle) {
-        const today = new Date();
-        today.setUTCHours(0, 0, 0, 0);
-        if (await Booking.exists({ vehicleId: { $in: affectedVehicleIds },
-          status: { $in: ['PENDING_PAYMENT', 'CONFIRMED'] }, journeyDate: { $gte: today } }).session(session)) {
-          throw fail(409, 'Resolve upcoming seat bookings before changing vehicles');
-        }
-      }
       if (swap) {
         const previousVehicle = affectedVehicles.find((v) => id(v._id) === id(target.currentVehicleId));
         if (!previousVehicle || previousVehicle.isDeleted || previousVehicle.isActive === false
