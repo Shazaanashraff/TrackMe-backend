@@ -39,6 +39,18 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Migration:** none required. Optional: drop the now-unused `bookings`, `vehiclereviews` and `driverearnings` collections and the old `serviceType_1_bookingEnabled_1_isDeleted_1` index on `vehicles` once you are sure nothing in them is wanted (`npm run seed:sandbox` already syncs the sandbox's indexes).
 - **Follow-ups / known issues:** nothing sets `Manager.activatedAt` on an existing manager any more (only the removed invite flow did), so a manager invited before it was removed keeps reading `INVITED` on the roster even after a super admin sets their password, until `activatedAt` is set by hand. The earlier entry's follow-up about `account-setup` is done by this one.
 
+
+## 2026-12-22: Merge the vehicle pairing branch, with its tests brought up to date
+- **Branch:** claude/project-thread-uthd8v (carries Viz Hunter's `feat/custom-route-pickup-drop`, e9f0b21 + e5777ad)
+- **Modules touched:** [ADMIN.md](modules/ADMIN.md), shuttle assignment ([SHUTTLE_ROLLOUT.md](SHUTTLE_ROLLOUT.md))
+- **What changed:** brings in `PUT /api/manager/vehicles/:initialVehicleId/assignment` (first pairing creates the shuttle and key), pending counts per shuttle, seat capacity on vehicle writes, and retires `POST /api/manager/shuttles`. New drivers are no longer put on a vehicle at creation (`vehicleNumber` is a 400). The live web admin already calls the new route. Tests that still created drivers with a vehicle number are rewritten for the new flow, so the cross-manager scoping tests (issue #73) run again.
+- **Why:** the web admin on main calls a route that only existed on the branch.
+- **Contract impact:** POST /api/manager/drivers with `vehicleNumber` → 400; POST /api/manager/shuttles → 404; new PUT assignment route. Web admin already matches (its api.js has `pairVehicle`, no `vehicleNumber`).
+- **Tests:** manager-drivers, manager-vehicle-create, manager-vehicle-scoping integration suites updated; shuttle-assignment (node --test) passes 4/4.
+- **Docs updated:** ADMIN.md, TESTING_GUIDE rows.
+- **Migration:** none to deploy. `scripts/migrate-shuttles.js --apply` (SHUTTLE_ROLLOUT.md) must run before turning on `SHUTTLE_ASSIGNMENTS_ENABLED`.
+- **Follow-ups / known issues:** pairing answers 503 in production until `SHUTTLE_ASSIGNMENTS_ENABLED=true`, after the migration in SHUTTLE_ROLLOUT.md (owner's step). The integration suite has about 116 failures on main that this does not change.
+
 ## 2026-12-22 — Stale docs and legacy code cleanup
 - **Branch:** claude/project-thread-2yu7g9
 - **Modules touched:** docs across the board; notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md)), enrollments, scripts

@@ -113,9 +113,15 @@ off these responses.
 > - **`PUT /api/manager/vehicles/:vehicleId`** takes `organizationId` (null for none) instead of
 >   `serviceType`; a `serviceType` an older form still sends is ignored, not refused. An organization
 >   whose service the vehicle's current route does not run is a 400 ("Change the route first").
-> - **`POST /api/manager/drivers`** no longer creates vehicles or organizations: `vehicleNumber`
->   must name a vehicle already in the fleet (400 "Add it on the Vehicles page first"), and
->   organization fields are ignored. **`PUT /api/manager/drivers/:driverId`** refuses a different
+> - **`POST /api/manager/drivers`** no longer creates vehicles or organizations, and since
+>   2026-12-22 (Viz Hunter's `feat/custom-route-pickup-drop`) it assigns none either: a non-blank
+>   `vehicleNumber` is a 400 ("Create the driver separately, then assign them from Vehicles") and
+>   creates nothing; `isPrivate` is no longer read. Organization fields are ignored. A driver is
+>   paired with a vehicle by **`PUT /api/manager/vehicles/:initialVehicleId/assignment`** (vehicle
+>   Mongo `_id`; body `{ vehicleId, driverId, expectedVersions, enrollmentMode }`), which creates
+>   the vehicle's shuttle and key on the first pairing. **`POST /api/manager/shuttles`** is retired
+>   (404). Both pairing routes answer 503 in production unless `SHUTTLE_ASSIGNMENTS_ENABLED=true`;
+>   see `docs/SHUTTLE_ROLLOUT.md` for the migration that comes first. **`PUT /api/manager/drivers/:driverId`** refuses a different
 >   organization (400) and lets the same one through, for older edit forms.
 > - **`PATCH /api/super-admin/vehicle-requests/:id/review`**, CREATE_VEHICLE_ACCOUNT: a request with
 >   no driver creates the vehicle alone (before this, approval tried to provision a driver from an

@@ -1,4 +1,5 @@
 const Vehicle = require('../models/Vehicle');
+const DriverEnrollment = require('../models/DriverEnrollment');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
 const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
 const Route = require('../models/Route');
@@ -20,6 +21,7 @@ const MANAGER_EDITABLE_FIELDS = [
   'numberPlate',
   'registrationNumber',
   'vehicleType',
+  'seatCapacity',
   'organizationId',
   'organizationCategory',
   'routeId',
@@ -209,9 +211,19 @@ exports.updateManagerVehicle = async (req, res, next) => {
       (changingOrganization && String(updateData.organization || '') !== String(assignedShuttle.organization || ''))
       || (updateData.routeId !== undefined && String(updateData.routeId || '') !== String(assignedShuttle.routeId || ''))
     )) {
-      return res.status(409).json({ success: false, message: 'Change this service’s organization or route on the Shuttles page' });
+      return res.status(409).json({ success: false, message: 'Change this service’s organization or route in Vehicles' });
     }
 
+    if (updateData.seatCapacity !== undefined) {
+      if (!Number.isInteger(updateData.seatCapacity) || updateData.seatCapacity < 1 || updateData.seatCapacity > 100) {
+        return res.status(400).json({ success: false, message: 'Enter a seat capacity from 1 to 100' });
+      }
+      if (assignedShuttle && await DriverEnrollment.countDocuments({
+        shuttleId: assignedShuttle._id, status: 'ACTIVE'
+      }) > updateData.seatCapacity) {
+        return res.status(409).json({ success: false, message: 'Capacity cannot be below the enrolled rider count' });
+      }
+    }
     if (updateData.vehicleType) {
       updateData.vehicleType = String(updateData.vehicleType).toUpperCase();
       if (!VEHICLE_TYPES.includes(updateData.vehicleType)) {
@@ -348,6 +360,10 @@ exports.createManagerVehicle = async (req, res, next) => {
     } = req.body;
 
     // Canonical, so "PF- 2327" and "pf2327" are the same plate on the way in.
+    const seatCapacity = req.body.seatCapacity ?? null;
+    if (seatCapacity !== null && (!Number.isInteger(seatCapacity) || seatCapacity < 1 || seatCapacity > 100)) {
+      return res.status(400).json({ success: false, message: 'Enter a seat capacity from 1 to 100' });
+    }
     const normalizedNumberPlate = formatPlate(numberPlate) || String(numberPlate || '').trim().toUpperCase();
     const normalizedRouteId = String(routeId || '').trim();
     // CUSTOM = the driver records the route over their first rides; the route is
@@ -449,6 +465,7 @@ exports.createManagerVehicle = async (req, res, next) => {
             numberPlate: normalizedNumberPlate,
             registrationNumber: normalizedReg,
             routeId: normalizedRouteId,
+            seatCapacity,
             vehicleType: vehicleType || 'AC',
             serviceType: normalizedServiceType,
             organization: org.organizationId
@@ -496,6 +513,7 @@ exports.createManagerVehicle = async (req, res, next) => {
         routeId: vehicleRouteId,
         // The driver can then add the drop route (and recreate a pickup route) themselves.
         customRouteEnabled: Boolean(provisionalRoute),
+        seatCapacity,
         vehicleType: vehicleType || 'AC',
         serviceType: normalizedServiceType,
         organization: org.organizationId,
@@ -542,7 +560,7 @@ exports.requestVehicleDelete = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Vehicle not found for this manager' });
     }
     if (vehicle.driverId || await Shuttle.exists({ currentVehicleId: vehicle._id })) {
-      return res.status(409).json({ success: false, message: 'Unassign this vehicle from its shuttle before requesting deletion' });
+      return res.status(409).json({ success: false, message: 'Unassign this vehicle from its service before requesting deletion' });
     }
 
     const existingPendingDelete = await ManagerVehicleRequest.findOne({
