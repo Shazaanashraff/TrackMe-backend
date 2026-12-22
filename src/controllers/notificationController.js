@@ -234,21 +234,3 @@ exports.removeDeviceToken = async (req, res, next) => {
     res.json({ success: true });
   } catch (error) { next(error); }
 };
-
-// @desc    Delete all old notifications (admin only)
-// @route   DELETE /api/notifications/admin/cleanup
-exports.cleanupOldNotifications = async (req, res, next) => {
-  try {
-    const result = await Notification.deleteMany({
-      expiresAt: { $lt: new Date() }
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Old notifications cleaned up',
-      deletedCount: result.deletedCount
-    });
-  } catch (error) {
-    next(error);
-  }
-};

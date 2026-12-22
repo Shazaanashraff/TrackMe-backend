@@ -1,34 +1,20 @@
 const request = require('supertest');
 const app = require('../../src/server');
 const Route = require('../../src/models/Route');
-const Vehicle = require('../../src/models/Vehicle');
-const VehicleReview = require('../../src/models/VehicleReview');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
-const { createRider } = require('./factories');
 
-// Covers the page-size cap on three previously-unbounded list endpoints (issue #6):
-// GET /api/vehicle/list/all, GET /api/vehicle/routes, GET /api/vehicle-reviews/vehicle/:id.
-// Each seeds 101 records so an oversized requested limit can be proven capped at 100,
-// not just "returned everything we happened to seed".
+// Covers the page-size cap on a previously-unbounded list endpoint (issue #6):
+// GET /api/vehicle/routes. It seeds 101 records so an oversized requested limit can be
+// proven capped at 100, not just "returned everything we happened to seed".
+// (GET /api/vehicle/list/all and GET /api/vehicle-reviews/vehicle/:id were covered here
+// too until both endpoints were removed on 2026-12-22: no app called them.)
 
 const MAX_LIMIT = 100;
 const SEED_COUNT = MAX_LIMIT + 1;
 
-let userToken;
-let vehicleForReviews;
-
 beforeAll(async () => {
   await connectTestDb();
   await clearTestDb();
-
-  await Vehicle.insertMany(
-    Array.from({ length: SEED_COUNT }, (_, i) => ({
-      vehicleId: `PAGE-V-${i}`,
-      vehicleName: `Pagination Vehicle ${i}`,
-      registrationNumber: `PAGE-REG-${i}`,
-      numberPlate: `PAGE-NP-${i}`
-    }))
-  );
 
   await Route.insertMany(
     Array.from({ length: SEED_COUNT }, (_, i) => ({
@@ -42,25 +28,6 @@ beforeAll(async () => {
       stops: []
     }))
   );
-
-  vehicleForReviews = await Vehicle.create({
-    vehicleId: 'PAGE-REVIEWS-V',
-    vehicleName: 'Review Target Vehicle',
-    registrationNumber: 'PAGE-REVIEWS-REG',
-    numberPlate: 'PAGE-REVIEWS-NP'
-  });
-
-  const reviewer = await createRider({ name: 'Reviewer' });
-  userToken = reviewer.token;
-
-  await VehicleReview.insertMany(
-    Array.from({ length: SEED_COUNT }, (_, i) => ({
-      vehicleId: vehicleForReviews._id,
-      userId: reviewer.id,
-      rating: 5,
-      comment: `Review ${i}`
-    }))
-  );
 });
 
 afterAll(async () => {
@@ -68,19 +35,6 @@ afterAll(async () => {
 });
 
 describe('List endpoint page-size caps', () => {
-  it('GET /api/vehicle/list/all clamps an oversized limit to 100', async () => {
-    const res = await request(app).get('/api/vehicle/list/all?limit=999999');
-    expect(res.status).toBe(200);
-    expect(res.body.data.length).toBe(MAX_LIMIT);
-    expect(res.body.pagination.limit).toBe(MAX_LIMIT);
-  });
-
-  it('GET /api/vehicle/list/all with no limit param keeps the existing default of 10', async () => {
-    const res = await request(app).get('/api/vehicle/list/all');
-    expect(res.status).toBe(200);
-    expect(res.body.data.length).toBe(10);
-  });
-
   it('GET /api/vehicle/routes clamps an oversized limit to 100', async () => {
     const res = await request(app).get('/api/vehicle/routes?limit=999999');
     expect(res.status).toBe(200);
@@ -89,22 +43,6 @@ describe('List endpoint page-size caps', () => {
 
   it('GET /api/vehicle/routes with no limit/page param still returns the full list (unchanged default)', async () => {
     const res = await request(app).get('/api/vehicle/routes');
-    expect(res.status).toBe(200);
-    expect(res.body.data.length).toBe(SEED_COUNT);
-  });
-
-  it('GET /api/vehicle-reviews/vehicle/:id clamps an oversized limit to 100', async () => {
-    const res = await request(app)
-      .get(`/api/vehicle-reviews/vehicle/${vehicleForReviews._id}?limit=999999`)
-      .set('Authorization', `Bearer ${userToken}`);
-    expect(res.status).toBe(200);
-    expect(res.body.data.length).toBe(MAX_LIMIT);
-  });
-
-  it('GET /api/vehicle-reviews/vehicle/:id with no limit/page param still returns the full list (unchanged default)', async () => {
-    const res = await request(app)
-      .get(`/api/vehicle-reviews/vehicle/${vehicleForReviews._id}`)
-      .set('Authorization', `Bearer ${userToken}`);
     expect(res.status).toBe(200);
     expect(res.body.data.length).toBe(SEED_COUNT);
   });

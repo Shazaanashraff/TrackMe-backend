@@ -1,5 +1,4 @@
 const Vehicle = require('../models/Vehicle');
-const Booking = require('../models/Booking');
 const ManagerAuditLog = require('../models/ManagerAuditLog');
 const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
 const Route = require('../models/Route');
@@ -23,7 +22,6 @@ const MANAGER_EDITABLE_FIELDS = [
   'vehicleType',
   'organizationId',
   'organizationCategory',
-  'bookingEnabled',
   'routeId',
   'isActive',
   'maintenanceStatus'
@@ -43,7 +41,7 @@ exports.getManagerDashboard = async (req, res, next) => {
   try {
     const managerId = req.user._id;
 
-    const [fleetStats, bookingStats, pendingRequests, driverIds] = await Promise.all([
+    const [fleetStats, pendingRequests, driverIds] = await Promise.all([
       Vehicle.aggregate([
         { $match: { managerId, isDeleted: false } },
         {
@@ -51,38 +49,7 @@ exports.getManagerDashboard = async (req, res, next) => {
             _id: null,
             totalVehicles: { $sum: 1 },
             activeVehicles: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
-            inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } },
-            bookingEnabledVehicles: { $sum: { $cond: [{ $eq: ['$bookingEnabled', true] }, 1, 0] } }
-          }
-        }
-      ]),
-      Booking.aggregate([
-        {
-          $lookup: {
-            from: 'vehicles',
-            localField: 'vehicleId',
-            foreignField: '_id',
-            as: 'vehicleInfo'
-          }
-        },
-        { $unwind: '$vehicleInfo' },
-        {
-          $match: {
-            isDeleted: false,
-            'vehicleInfo.managerId': managerId
-          }
-        },
-        {
-          $group: {
-            _id: null,
-            totalBookings: { $sum: 1 },
-            confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'CONFIRMED'] }, 1, 0] } },
-            cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
-            totalRevenue: {
-              $sum: {
-                $cond: [{ $eq: ['$status', 'CONFIRMED'] }, '$totalPrice', 0]
-              }
-            }
+            inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
           }
         }
       ]),
@@ -108,14 +75,7 @@ exports.getManagerDashboard = async (req, res, next) => {
         fleet: fleetStats[0] || {
           totalVehicles: 0,
           activeVehicles: 0,
-          inactiveVehicles: 0,
-          bookingEnabledVehicles: 0
-        },
-        bookings: bookingStats[0] || {
-          totalBookings: 0,
-          confirmedBookings: 0,
-          cancelledBookings: 0,
-          totalRevenue: 0
+          inactiveVehicles: 0
         },
         pendingRequests
       }
@@ -320,7 +280,6 @@ exports.updateManagerVehicle = async (req, res, next) => {
       vehicleType: vehicle.vehicleType,
       organization: vehicle.organization ? String(vehicle.organization) : null,
       serviceType: vehicle.serviceType,
-      bookingEnabled: vehicle.bookingEnabled,
       routeId: vehicle.routeId,
       isActive: vehicle.isActive,
       maintenanceStatus: vehicle.maintenanceStatus
@@ -385,7 +344,6 @@ exports.createManagerVehicle = async (req, res, next) => {
       routeId,
       routeMode,
       vehicleType,
-      bookingEnabled,
       reason
     } = req.body;
 
@@ -451,7 +409,7 @@ exports.createManagerVehicle = async (req, res, next) => {
     // needs an existing vehicle, so that would also block adding a driver).
     // Every vehicle after that goes through the same request/approval flow as
     // deleting one already does — vehicles are what the rest of the system sees
-    // (routes, tracking, bookings), so a super admin signs off on adding more.
+    // (routes, tracking), so a super admin signs off on adding more.
     const existingVehicleCount = await Vehicle.countDocuments({
       managerId: req.user._id,
       isDeleted: false
@@ -493,7 +451,6 @@ exports.createManagerVehicle = async (req, res, next) => {
             routeId: normalizedRouteId,
             vehicleType: vehicleType || 'AC',
             serviceType: normalizedServiceType,
-            bookingEnabled: bookingEnabled !== undefined ? Boolean(bookingEnabled) : true,
             organization: org.organizationId
           },
           driver: null
@@ -542,7 +499,6 @@ exports.createManagerVehicle = async (req, res, next) => {
         vehicleType: vehicleType || 'AC',
         serviceType: normalizedServiceType,
         organization: org.organizationId,
-        bookingEnabled: bookingEnabled !== undefined ? Boolean(bookingEnabled) : true,
         managerId: req.user._id,
         driverId: null,
         isActive: true,

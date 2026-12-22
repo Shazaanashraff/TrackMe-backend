@@ -33,43 +33,25 @@ Each row requires: happy path, invalid input, unauthorized/wrong role, not found
 | GET /api/vehicle/route/:routeId | list vehicles by route |
 | GET /api/vehicle/:vehicleId | read vehicle by id |
 | GET /api/vehicle/:vehicleId/live | live position, access rules |
-| GET /api/vehicle/list/all | pagination and filters |
 | GET /api/vehicle/stops, GET /api/vehicle/routes/plan | stop list, journey matching |
 | GET /api/vehicle/routes/:routeId/path, GET /api/vehicle/walk | stored line, walking path |
-| POST /api/bookings | create booking, no seats, invalid payload |
-| GET /api/bookings/vehicle/:vehicleId/available-seats | date variations |
-| GET /api/bookings/vehicle/:vehicleId/bookings | driver view list, role checks |
-| GET /api/bookings/user/my-bookings | pagination |
-| GET /api/bookings/admin/overview | admin summary and filters |
-| GET /api/bookings/:bookingId | access control |
-| PATCH /api/bookings/:bookingId/confirm-payment | payment confirmation |
-| PATCH /api/bookings/:bookingId/cancel | cancel with reason |
 | GET /api/notifications | list, pagination |
 | GET /api/notifications/count/unread | count |
 | GET /api/notifications/:notificationId | fetch one notification |
 | PUT /api/notifications/:id/read | mark read |
 | PUT /api/notifications/read-all | mark all |
 | DELETE /api/notifications/:id | delete |
-| DELETE /api/notifications/admin/cleanup | admin cleanup with role checks |
-| POST /api/vehicle-reviews | create review |
-| GET /api/vehicle-reviews/vehicle/:vehicleId | list reviews |
-| PUT /api/vehicle-reviews/:reviewId | update review |
-| DELETE /api/vehicle-reviews/:reviewId | delete review |
 
 ### Driver App Endpoints
 | Endpoint | Cases |
 |---|---|
 | GET /api/vehicle/my-vehicle | driver's assigned vehicle |
 | GET /api/driver/enrollment-key | driver's own enrollment key |
-| GET /api/driver/trips | pagination |
-| GET /api/driver/trips/:tripId | trip details |
-| POST /api/driver/trips/log | system/admin logging path |
 
 ### Web Admin Endpoints
 | Endpoint | Cases |
 |---|---|
 | GET /api/routes | read routes with filters |
-| GET /api/routes/stats/overview | route stats overview |
 | GET /api/routes/:routeId | route details |
 | POST /api/routes | create route (admin) |
 | PUT /api/routes/:routeId | update route |

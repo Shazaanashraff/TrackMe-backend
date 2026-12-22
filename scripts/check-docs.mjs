@@ -68,11 +68,7 @@ const MODULES = [
     /^src\/models\/Notification\./,
   ]},
   { doc: 'docs/modules/BUSES.md', label: 'vehicles', match: [
-    /vehicleController/, /vehicleRoutes/, /vehicleReviewController/, /vehicleReviewRoutes/,
-    /^src\/models\/(Vehicle|VehicleReview)\./,
-  ]},
-  { doc: 'docs/modules/BOOKINGS.md', label: 'bookings', match: [
-    /bookingController/, /bookingRoutes/, /^src\/models\/Booking\./,
+    /vehicleController/, /vehicleRoutes/, /^src\/models\/Vehicle\./,
   ]},
   { doc: 'docs/modules/ADMIN.md', label: 'admin', match: [
     /managerController/, /managerRoutes/, /superAdminController/, /superAdminRoutes/,
@@ -81,8 +77,7 @@ const MODULES = [
     /^src\/models\/(ManagerAuditLog|ManagerVehicleRequest|Organization|Shuttle)\./,
   ]},
   { doc: 'docs/modules/DRIVER.md', label: 'driver', match: [
-    /driverAccountController/, /driverAccountRoutes/, /driverTripController/, /driverTripRoutes/,
-    /^src\/models\/DriverTrip\./, /^src\/utils\/driverCode\./,
+    /driverAccountController/, /driverAccountRoutes/, /^src\/utils\/driverCode\./,
   ]},
   { doc: 'docs/modules/COMMUNICATIONS.md', label: 'communications', match: [
     /communicationController/, /communicationRoutes/, /^src\/services\/communication/,

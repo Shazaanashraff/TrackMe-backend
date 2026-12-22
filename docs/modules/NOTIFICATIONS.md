@@ -44,10 +44,14 @@ All under `/api/notifications` (`src/routes/notificationRoutes.js`), all authent
 | `PUT` | `/:notificationId/read` | `markAsRead` | **PUT**, not PATCH. |
 | `PUT` | `/read-all` | `markAllAsRead` | **PUT**, not PATCH. |
 | `DELETE` | `/:notificationId` | `deleteNotification` | |
-| `DELETE` | `/admin/cleanup` | `cleanupOldNotifications` | Housekeeping; not a client call. Guarded by `requireAdmin` (`admin` or `super-admin` only). |
 
 > `/read-all` is declared **after** `/:notificationId/read` but is a distinct literal path; keep
 > literal routes ordered so `:notificationId` can't swallow them.
+
+> **Removed, 2026-12-22:** `DELETE /admin/cleanup` (`cleanupOldNotifications`), which deleted
+> expired notifications system-wide for a manager or super admin. No app called it, and the TTL
+> index on `expiresAt` (`expireAfterSeconds: 0`) already has MongoDB delete expired rows on its
+> own. The path now answers 404.
 
 ### Socket: `notification:new` (2026-09-11)
 
@@ -77,7 +81,7 @@ badge optimistically and the count endpoint remains the truth.
 | File | Responsibility |
 |---|---|
 | `src/routes/notificationRoutes.js` | Route table. |
-| `src/controllers/notificationController.js` | List, unread count, read/read-all, delete, device-token, cleanup. |
+| `src/controllers/notificationController.js` | List, unread count, read/read-all, delete, device-token. |
 | `src/models/Notification.js` | Schema + the type enum + priority. |
 | `src/utils/notificationHelper.js` | `batchCreateNotifications` and `notifyAppUpdateAvailable` (the iOS release notice). Most features write `Notification` rows directly with `Notification.create` (boarding, enrolment decisions, communications, stop arrivals). |
 | `src/utils/pushHelper.js` | `sendBoardingPush`: Expo token filtering, chunking, ticket collection, `channelId: 'communications'`. |
@@ -86,14 +90,19 @@ badge optimistically and the count endpoint remains the truth.
 
 ## 4. Data model
 
-`Notification.type` enum (10):
+`Notification.type` enum (16):
 
 | Group | Types |
 |---|---|
-| Journey | `BUS_ARRIVAL`, `BUS_DEPARTURE`, `ROUTE_UPDATE` |
-| Booking / payment | `BOOKING_CONFIRMATION`, `PAYMENT_SUCCESS` |
-| **Private-route access** | `ROUTE_ACCESS_REQUEST`, `ROUTE_ACCESS_APPROVED`, `ROUTE_ACCESS_REJECTED`, `ROUTE_ACCESS_REVOKED` |
+| Journey | `VEHICLE_ARRIVAL`, `VEHICLE_DEPARTURE`, `ROUTE_UPDATE` |
+| Enrolment | `ENROLLMENT_APPROVED`, `ENROLLMENT_REJECTED` |
+| Boarding / messages | `BOARDING_EVENT`, `COMMUNICATION` |
+| Account | `RIDER_ACCOUNT_DELETED`, `RIDER_ACCOUNT_RESTORED`, `APP_UPDATE_AVAILABLE` |
+| Route access | `ROUTE_ACCESS_REVOKED` (a manager removed the rider's enrolment); `ROUTE_ACCESS_REQUEST`, `ROUTE_ACCESS_APPROVED`, `ROUTE_ACCESS_REJECTED` are left from the removed private routes and nothing writes them now |
 | System | `SYSTEM_ALERT` |
+
+`BOOKING_CONFIRMATION` and `PAYMENT_SUCCESS` (and `data.bookingId`) were removed with bookings on
+2026-12-22; nothing ever created them.
 
 Priority: `HIGH` / `MEDIUM` (default). Push tokens live on the account as **`user.pushTokens`
 (an array)** — a user may have several devices. Under multiple rider profiles ([`PROFILES.md`](PROFILES.md)),
@@ -129,9 +138,6 @@ flowchart TD
   profile is currently active — a MANAGED profile has no device of its own, and writing to
   whichever profile happens to be active would move the token off the account holder's record the
   next time someone switches.
-- `DELETE /admin/cleanup` is guarded by `requireAdmin` (`admin`/`super-admin` only) — a rider or
-  driver token gets `403`. It deletes expired `Notification` docs system-wide, not scoped to the
-  caller. Covered by `tests/integration/notifications.test.js`.
 
 ## 7. Side effects
 
@@ -160,7 +166,7 @@ flowchart TD
   revoked gets a database row, not a push. If those should buzz, `pushHelper` needs a second
   sender — it currently has none.
 - **`data.type` is a cross-repo contract.** user-app's `getNavigationTarget` switches on it and
-  handles `BOOKING_CONFIRMATION`, `BUS_ARRIVAL`, `BUS_DEPARTURE`, `BOARDING_EVENT`; anything else
+  handles `VEHICLE_ARRIVAL`, `VEHICLE_DEPARTURE`, `BOARDING_EVENT`; anything else
   falls through to the notification list. Adding a push type without a client case routes the tap
   nowhere useful.
 - `PUT` (not `PATCH`) for both read endpoints, and `/count/unread` (not `/unread-count`) — both

@@ -7,8 +7,7 @@ const {
   updateRoute,
   deleteRoute,
   getRoutesPaginated,
-  toggleRouteStatus,
-  getRoutesStats
+  toggleRouteStatus
 } = require('../controllers/routeController');
 const {
   validateCreateRoute,
@@ -25,9 +24,6 @@ router.post('/', protect, requireManagerOrAbove, validateCreateRoute, handleVali
 
 // GET /api/routes - Get all routes (with filters)
 router.get('/', getAllRoutes);
-
-// GET /api/routes/stats/overview - Get routes statistics
-router.get('/stats/overview', getRoutesStats);
 
 // GET /api/routes/:routeId - Get single route
 // optionalAuth: public routes stay public, but a custom route is only readable by

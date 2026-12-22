@@ -55,7 +55,7 @@ plan's "Rejected" note for why a per-request connection switch was not used.
 ## 6. Authorization & security rules
 
 - `scripts/seed-sandbox.js` reads the database name off `MONGODB_URI` and `process.exit(1)`
-  unless it contains `sandbox`. This script wipes every account/fleet/booking collection; it must
+  unless it contains `sandbox`. This script wipes every account/fleet collection (and the legacy `bookings` collection); it must
   stay structurally incapable of running against dev or prod, whatever env file is loaded — see
   `dbNameFromUri` + `assertSandboxDatabase`.
 - The sandbox superadmin is created with an **explicit mirrored `_id`**
@@ -84,7 +84,9 @@ deliberately exercising that path).
 - Fixtures: 1 superadmin (mirrored `_id`), 2 managers, 4 drivers, 5 routes, 6 vehicles, 1 sandbox
   rider (PRIMARY) + 2 managed rider profiles under the same identity (`seedManagedProfiles`,
   created directly via `User.create` — a managed profile has no login to attach, so it doesn't go
-  through `createIdentityWithProfile`), 12 bookings, 3 pending manager vehicle requests. See
+  through `createIdentityWithProfile`), 3 pending manager vehicle requests. (The 12 booking
+  fixtures went with the bookings feature on 2026-12-22; the wipe still empties the old
+  `bookings` collection.) See
   [`PROFILES.md`](PROFILES.md). Since 2026-10-25 also `leaving.sandbox@trackme.dev`, a rider whose
   account is scheduled for deletion (shows the rider app's keep-or-continue screen), and one
   `recipientRole: 'manager'` notice for the first manager's web-admin bell (`seedAccountDeletion`).

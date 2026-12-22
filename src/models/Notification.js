@@ -20,7 +20,7 @@ const notificationSchema = new mongoose.Schema({
   type: {
     type: String,
     enum: [
-      'VEHICLE_ARRIVAL', 'VEHICLE_DEPARTURE', 'ROUTE_UPDATE', 'SYSTEM_ALERT', 'BOOKING_CONFIRMATION', 'PAYMENT_SUCCESS',
+      'VEHICLE_ARRIVAL', 'VEHICLE_DEPARTURE', 'ROUTE_UPDATE', 'SYSTEM_ALERT',
       'ROUTE_ACCESS_REQUEST', 'ROUTE_ACCESS_APPROVED', 'ROUTE_ACCESS_REJECTED', 'ROUTE_ACCESS_REVOKED',
       'ENROLLMENT_APPROVED', 'ENROLLMENT_REJECTED', 'BOARDING_EVENT', 'COMMUNICATION',
       'APP_UPDATE_AVAILABLE',
@@ -39,7 +39,6 @@ const notificationSchema = new mongoose.Schema({
   data: {
     vehicleId: String,
     routeId: String,
-    bookingId: String,
     relatedId: String,
     studentId: String,
     riderId: String,

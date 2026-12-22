@@ -26,8 +26,8 @@ const toMillis = (expiresIn) => {
   return 7 * 24 * 60 * 60 * 1000;
 };
 
-// Generic — used for refresh tokens, OTP hashes, password-reset tokens, and
-// account-setup tokens alike. Never reversed, only compared.
+// Generic — used for refresh tokens, OTP hashes and password-reset tokens.
+// Never reversed, only compared.
 const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 const toSeconds = (expiresIn) => Math.floor(toMillis(expiresIn) / 1000);

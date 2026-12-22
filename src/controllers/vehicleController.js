@@ -18,12 +18,6 @@ const OWNERSHIP_FIELDS = ['managerId', 'driverId', 'isDeleted'];
 // Never written straight from a request body, by anyone: see updateVehicle.
 const DERIVED_FIELDS = ['vehicleId', 'serviceType', 'organization'];
 
-const parseBooleanQuery = (value) => {
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return undefined;
-};
-
 // Drivers no longer register vehicles themselves (the Driver App dropped that
 // screen on 2026-10-06): a vehicle is only created on the manager's Vehicles
 // page, through managerController.createManagerVehicle.
@@ -33,7 +27,7 @@ const parseBooleanQuery = (value) => {
 exports.getVehiclesByRoute = async (req, res, next) => {
   try {
     const { routeId } = req.params;
-    const { serviceType, bookingEnabled } = req.query;
+    const { serviceType } = req.query;
 
     // Build filter supporting both business routeId and MongoDB ObjectId
     const filter = { isDeleted: false };
@@ -70,14 +64,9 @@ exports.getVehiclesByRoute = async (req, res, next) => {
       filter.serviceType = String(serviceType).toUpperCase();
     }
 
-    const parsedBookingEnabled = parseBooleanQuery(bookingEnabled);
-    if (parsedBookingEnabled !== undefined) {
-      filter.bookingEnabled = parsedBookingEnabled;
-    }
-
     const vehicles = await Vehicle.find(filter)
       .populate('driverId', 'name email')
-      .select('vehicleId vehicleName seatCapacity vehicleType serviceType bookingEnabled isActive maintenanceStatus');
+      .select('vehicleId vehicleName seatCapacity vehicleType serviceType isActive maintenanceStatus');
 
     res.status(200).json({
       success: true,
@@ -446,50 +435,6 @@ exports.deleteVehicle = async (req, res, next) => {
   }
 };
 
-// @desc    Get all vehicles with pagination
-// @route   GET /api/vehicle/list/all
-exports.getAllVehicles = async (req, res, next) => {
-  try {
-    const MAX_LIMIT = 100;
-    const page = Math.max(parseInt(req.query.page) || 1, 1);
-    const limit = Math.min(parseInt(req.query.limit) || 10, MAX_LIMIT);
-    const skip = (page - 1) * limit;
-
-    const filter = { isDeleted: false };
-    if (req.query.routeId) filter.routeId = req.query.routeId;
-    if (req.query.maintenanceStatus) filter.maintenanceStatus = req.query.maintenanceStatus;
-    if (req.query.serviceType && SERVICE_TYPES.includes(String(req.query.serviceType).toUpperCase())) {
-      filter.serviceType = String(req.query.serviceType).toUpperCase();
-    }
-
-    const parsedBookingEnabled = parseBooleanQuery(req.query.bookingEnabled);
-    if (parsedBookingEnabled !== undefined) {
-      filter.bookingEnabled = parsedBookingEnabled;
-    }
-
-    const vehicles = await Vehicle.find(filter)
-      .populate('driverId', 'name email')
-      .skip(skip)
-      .limit(limit)
-      .sort({ createdAt: -1 });
-
-    const total = await Vehicle.countDocuments(filter);
-
-    res.status(200).json({
-      success: true,
-      data: vehicles,
-      pagination: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit)
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
 // @desc    Update vehicle maintenance status
 // @route   PATCH /api/vehicle/:vehicleId/maintenance
 exports.updateMaintenanceStatus = async (req, res, next) => {
@@ -532,33 +477,6 @@ exports.updateMaintenanceStatus = async (req, res, next) => {
       success: true,
       message: 'Maintenance status updated',
       data: vehicle
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-// @desc    Get vehicles statistics
-// @route   GET /api/vehicle/stats/overview
-exports.getVehiclesStats = async (req, res, next) => {
-  try {
-    const totalVehicles = await Vehicle.countDocuments({ isDeleted: false });
-    const activeVehicles = await Vehicle.countDocuments({ isDeleted: false, isActive: true });
-    const maintenanceVehicles = await Vehicle.countDocuments({ isDeleted: false, maintenanceStatus: 'MAINTENANCE' });
-
-    const totalCapacity = await Vehicle.aggregate([
-      { $match: { isDeleted: false } },
-      { $group: { _id: null, total: { $sum: '$seatCapacity' } } }
-    ]);
-
-    res.status(200).json({
-      success: true,
-      data: {
-        totalVehicles,
-        activeVehicles,
-        maintenanceVehicles,
-        totalCapacity: totalCapacity[0]?.total || 0
-      }
     });
   } catch (error) {
     next(error);

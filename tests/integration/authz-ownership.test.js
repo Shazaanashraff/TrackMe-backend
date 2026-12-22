@@ -8,7 +8,6 @@ const Manager = require('../../src/models/Manager');
 const Route = require('../../src/models/Route');
 const Vehicle = require('../../src/models/Vehicle');
 const Organization = require('../../src/models/Organization');
-const Booking = require('../../src/models/Booking');
 const BoardingEvent = require('../../src/models/BoardingEvent');
 const ManagerAuditLog = require('../../src/models/ManagerAuditLog');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
@@ -24,7 +23,7 @@ const {
 let managerAToken, managerAId, managerBToken, managerBId;
 let driverAToken, driverAId, driverBToken, driverBId;
 let superAdminToken;
-let riderAToken, riderBToken, riderAId;
+let riderAToken;
 
 beforeAll(async () => {
   await connectTestDb();
@@ -51,11 +50,7 @@ beforeAll(async () => {
 
   ({ token: superAdminToken } = await createSuperAdmin({ name: 'Root Admin' }));
 
-  const riderA = await createRider({ name: 'Rider A' });
-  riderAId = riderA.id;
-  riderAToken = riderA.token;
-
-  ({ token: riderBToken } = await createRider({ name: 'Rider B' }));
+  ({ token: riderAToken } = await createRider({ name: 'Rider A' }));
 });
 
 afterAll(async () => {
@@ -387,48 +382,6 @@ describe('Bus maintenance-flag ownership', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.maintenanceStatus).toBe('MAINTENANCE');
-  });
-});
-
-describe('Booking read ownership', () => {
-  let bookingId;
-
-  beforeAll(async () => {
-    const route = await Route.create({
-      routeId: `AUTHZ-BOOK-R-${Date.now()}`, routeName: 'Booking Authz Route',
-      source: 'Colombo', destination: 'Panadura', distance: 30, fare: 60, estimatedTime: 40, serviceType: 'PUBLIC'
-    });
-    const vehicle = await Vehicle.create({
-      vehicleId: `AUTHZ-BOOK-V-${Date.now()}`, vehicleName: 'Booking Bus',
-      registrationNumber: `REGB-${Date.now()}`, numberPlate: `CAB-${4000 + Math.floor(Math.random() * 999)}`,
-      routeId: route.routeId, driverId: driverBId
-    });
-    const booking = await Booking.create({
-      userId: riderAId,
-      vehicleId: vehicle._id,
-      routeId: route._id,
-      seatNumbers: [1],
-      totalPassengers: 1,
-      pricePerSeat: 60,
-      totalPrice: 60,
-      journeyDate: new Date('2030-01-01')
-    });
-    bookingId = booking._id;
-  });
-
-  it('refuses a different rider reading the booking', async () => {
-    const res = await request(app).get(`/api/bookings/${bookingId}`)
-      .set('Authorization', `Bearer ${riderBToken}`);
-
-    expect([403, 404]).toContain(res.status);
-  });
-
-  it('lets the owning rider read their own booking', async () => {
-    const res = await request(app).get(`/api/bookings/${bookingId}`)
-      .set('Authorization', `Bearer ${riderAToken}`);
-
-    expect(res.status).toBe(200);
-    expect(String(res.body._id || res.body.booking?._id)).toBe(String(bookingId));
   });
 });
 

@@ -2,20 +2,20 @@ const request = require('supertest');
 const app = require('../../src/server');
 const Route = require('../../src/models/Route');
 const Vehicle = require('../../src/models/Vehicle');
-const Booking = require('../../src/models/Booking');
-const VehicleReview = require('../../src/models/VehicleReview');
 const ManagerVehicleRequest = require('../../src/models/ManagerVehicleRequest');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
-const { createManager, createSuperAdmin, createRider, authHeader } = require('./factories');
+const { createManager, createSuperAdmin, authHeader } = require('./factories');
 
 // Issue #70: getSuperAdminDashboard, getOperationsOverview, getManagerVehicleDetails
 // (routed as GET /operations/:managerId — "getManagerBusDetails" pre-rename),
 // getManagerById, and getPendingVehicleRequests (routed as GET /vehicle-requests —
 // "getPendingBusRequests" pre-rename) had zero test coverage: no proof the KPI
-// aggregation math (managers/vehicles/bookings/reviews counts) is correct, no 404
+// aggregation math (managers/vehicles counts) is correct, no 404
 // coverage, and no proof of the status/type/managerId filtering on the vehicle-requests
 // list. superadmin-operations-pagination.test.js already covers pagination on two of
 // these endpoints, so this file focuses on content correctness instead of pagination.
+// Bookings and vehicle reviews were removed as features on 2026-12-22, so these
+// reads no longer carry booking or review figures; the tests assert they stay gone.
 
 const stamp = Date.now();
 
@@ -90,43 +90,6 @@ beforeAll(async () => {
     isDeleted: false
   });
 
-  const rider = await createRider({ name: 'Reads Rider', signIn: false });
-
-  await Booking.create({
-    userId: rider.id,
-    vehicleId: vehicleActive._id,
-    routeId: route._id,
-    seatNumbers: [1],
-    totalPassengers: 1,
-    pricePerSeat: 100,
-    totalPrice: 100,
-    status: 'CONFIRMED',
-    journeyDate: new Date(),
-    passengerDetails: [{ name: 'Rider', phone: '0761234567', gender: 'M' }],
-    isDeleted: false
-  });
-
-  await Booking.create({
-    userId: rider.id,
-    vehicleId: vehicleActive._id,
-    routeId: route._id,
-    seatNumbers: [2],
-    totalPassengers: 1,
-    pricePerSeat: 100,
-    totalPrice: 100,
-    status: 'CANCELLED',
-    journeyDate: new Date(),
-    passengerDetails: [{ name: 'Rider', phone: '0761234567', gender: 'M' }],
-    isDeleted: false
-  });
-
-  await VehicleReview.create({
-    vehicleId: vehicleActive._id,
-    userId: rider.id,
-    rating: 4,
-    isDeleted: false
-  });
-
   await ManagerVehicleRequest.create({
     type: 'CREATE_VEHICLE_ACCOUNT',
     status: 'PENDING',
@@ -153,7 +116,7 @@ afterAll(async () => {
 });
 
 describe('GET /api/super-admin/dashboard', () => {
-  it('reports correct manager/vehicle/booking/review KPI counts', async () => {
+  it('reports correct manager/vehicle KPI counts', async () => {
     const res = await request(app).get('/api/super-admin/dashboard').set(...auth());
 
     expect(res.status).toBe(200);
@@ -164,29 +127,19 @@ describe('GET /api/super-admin/dashboard', () => {
     expect(res.body.data.vehicles.activeVehicles).toBe(2);
     expect(res.body.data.vehicles.inactiveVehicles).toBe(1);
 
-    expect(res.body.data.bookings.totalBookings).toBe(2);
-    expect(res.body.data.bookings.confirmedBookings).toBe(1);
-    expect(res.body.data.bookings.cancelledBookings).toBe(1);
-    expect(res.body.data.bookings.totalRevenue).toBe(100);
-
-    expect(res.body.data.reviews.totalReviews).toBe(1);
-    expect(res.body.data.reviews.averageRating).toBe(4);
+    expect(res.body.data.bookings).toBeUndefined();
+    expect(res.body.data.reviews).toBeUndefined();
   });
 });
 
 describe('GET /api/super-admin/managers/:managerId', () => {
-  it('reports a manager\'s fleet, booking, and review KPIs', async () => {
+  it('reports a manager\'s fleet KPIs', async () => {
     const res = await request(app).get(`/api/super-admin/managers/${managerA.id}`).set(...auth());
 
     expect(res.status).toBe(200);
     expect(res.body.data.fleet).toMatchObject({ totalVehicles: 2, activeVehicles: 1, inactiveVehicles: 1 });
-    expect(res.body.data.bookingKpis).toMatchObject({
-      totalBookings: 2,
-      confirmedBookings: 1,
-      cancelledBookings: 1,
-      totalRevenue: 100
-    });
-    expect(res.body.data.reviewKpis).toEqual({ reviewCount: 1, averageRating: 4 });
+    expect(res.body.data.bookingKpis).toBeUndefined();
+    expect(res.body.data.reviewKpis).toBeUndefined();
   });
 
   it('404s for an unknown manager id', async () => {
@@ -198,28 +151,19 @@ describe('GET /api/super-admin/managers/:managerId', () => {
 });
 
 describe('GET /api/super-admin/operations/:managerId', () => {
-  it('lists a manager\'s vehicles with per-vehicle booking and review metrics', async () => {
+  it('lists a manager\'s vehicles', async () => {
     const res = await request(app).get(`/api/super-admin/operations/${managerA.id}`).set(...auth());
 
     expect(res.status).toBe(200);
     expect(res.body.data.vehicles).toHaveLength(2);
 
     const active = res.body.data.vehicles.find((v) => v.vehicleId === vehicleActive.vehicleId);
-    expect(active.bookingMetrics).toMatchObject({
-      totalBookings: 2,
-      confirmedBookings: 1,
-      cancelledBookings: 1,
-      totalRevenue: 100
-    });
-    expect(active.reviewMetrics).toEqual({ averageRating: 4, reviewCount: 1 });
+    expect(active.isActive).toBe(true);
+    expect(active.bookingMetrics).toBeUndefined();
+    expect(active.reviewMetrics).toBeUndefined();
 
     const inactive = res.body.data.vehicles.find((v) => v.vehicleId === vehicleInactive.vehicleId);
-    expect(inactive.bookingMetrics).toEqual({
-      totalBookings: 0,
-      confirmedBookings: 0,
-      cancelledBookings: 0,
-      totalRevenue: 0
-    });
+    expect(inactive.isActive).toBe(false);
   });
 
   it('404s for an unknown manager id', async () => {
@@ -231,7 +175,7 @@ describe('GET /api/super-admin/operations/:managerId', () => {
 });
 
 describe('GET /api/super-admin/operations — per-manager content', () => {
-  it('includes correct fleet/booking/review figures for each manager', async () => {
+  it('includes correct fleet figures for each manager', async () => {
     const res = await request(app).get('/api/super-admin/operations').set(...auth());
 
     expect(res.status).toBe(200);
@@ -239,12 +183,10 @@ describe('GET /api/super-admin/operations — per-manager content', () => {
     const entryB = res.body.data.find((m) => m.managerId === String(managerB.id));
 
     expect(entryA.fleet).toMatchObject({ totalVehicles: 2, activeVehicles: 1, inactiveVehicles: 1 });
-    expect(entryA.bookings.totalBookings).toBe(2);
-    expect(entryA.reviews).toEqual({ averageRating: 4, reviewCount: 1 });
+    expect(entryA.bookings).toBeUndefined();
+    expect(entryA.reviews).toBeUndefined();
 
     expect(entryB.fleet).toMatchObject({ totalVehicles: 1, activeVehicles: 1, inactiveVehicles: 0 });
-    expect(entryB.bookings.totalBookings).toBe(0);
-    expect(entryB.reviews).toEqual({ averageRating: 0, reviewCount: 0 });
   });
 });
 

@@ -31,11 +31,13 @@ cross-cutting reference.
   planning, walking paths, Google usage counting.
 - [modules/PRIVATE_ROUTES.md](modules/PRIVATE_ROUTES.md) — **removed feature**; kept only as a
   pointer (other repos link to it).
+- [modules/BOOKINGS.md](modules/BOOKINGS.md) — **removed feature** (2026-12-22); kept only as a
+  pointer (other repos link to it).
 
 The rest exist as **stubs** — the code ships, the doc doesn't yet. Each names its source files
 and must be filled in from the template as part of the next change touching it:
 [ROUTES](modules/ROUTES.md) · [BUSES (vehicles)](modules/BUSES.md) ·
-[BOOKINGS](modules/BOOKINGS.md) · [ADMIN](modules/ADMIN.md) · [DRIVER](modules/DRIVER.md)
+[ADMIN](modules/ADMIN.md) · [DRIVER](modules/DRIVER.md)
 
 ## Guides (how to do a task)
 - **[guides/ADDING_A_FEATURE.md](guides/ADDING_A_FEATURE.md)** — the ship-an-endpoint loop,

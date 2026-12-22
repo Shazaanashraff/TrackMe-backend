@@ -137,7 +137,6 @@ async function legacyRequestWithDriver(managerId, driver, vehicleOverrides = {})
         routeId,
         vehicleType: 'AC',
         serviceType: 'PUBLIC',
-        bookingEnabled: true,
         ...vehicleOverrides
       },
       driver

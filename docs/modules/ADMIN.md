@@ -11,11 +11,22 @@ of your next change here — that is the change protocol, not optional extra wor
 
 `src/routes/managerRoutes.js`, `src/routes/superAdminRoutes.js`, `src/controllers/managerController.js`, `src/controllers/managerDriversController.js`, `src/controllers/managerEnrollmentsController.js`, `src/controllers/managerShuttlesController.js`, `src/controllers/superAdminController.js`, `src/controllers/superAdminDiagnosticsController.js`, `src/models/ManagerAuditLog.js`, `src/models/ManagerVehicleRequest.js`, `src/models/Organization.js`, `src/models/Shuttle.js`
 
-> `getOperationsOverview`/`getManagerById`'s Booking/VehicleReview KPI aggregations no longer
-> `$lookup` against `vehicles` — they `$match` directly on the already-indexed `vehicleId`
-> (fetched via a fast, `managerId`-indexed `Vehicle` query first) and roll the per-vehicle numbers
-> up to per-manager totals with `src/utils/vehicleManagerRollup.js` (issue #83). Response shape is
-> unchanged; this is an internal query-strategy fix only.
+> **No booking or review figures (2026-12-22).** Bookings and vehicle reviews were removed (see
+> [`BOOKINGS.md`](BOOKINGS.md), [`BUSES.md`](BUSES.md)), so these reads carry fleet counts only:
+> `GET /api/manager/dashboard` dropped `bookings` and `fleet.bookingEnabledVehicles`;
+> `GET /api/super-admin/dashboard` dropped `bookings` and `reviews`; each row of
+> `GET /api/super-admin/operations` dropped `bookings` and `reviews`;
+> `GET /api/super-admin/managers/:managerId` dropped `bookingKpis` and `reviewKpis`; and each
+> vehicle of `GET /api/super-admin/operations/:managerId` dropped `bookingMetrics` and
+> `reviewMetrics`. The web admin read none of these (its dashboards say so in code comments).
+> `src/utils/vehicleManagerRollup.js`, which rolled per-vehicle booking/review numbers up to
+> managers (issue #83), went with them; the operations read is now one `Vehicle` aggregation
+> grouped by `managerId`. Manager vehicle create/update no longer takes `bookingEnabled`.
+
+> **No manager invite links (2026-12-22).** The super admin sets a manager's password directly;
+> the old invite / reset-by-link flow (`POST /api/auth/account-setup/*`, `Manager.accountSetup`)
+> is gone — see [`AUTH.md`](AUTH.md). `Manager.invitedAt` stays only so a manager invited before
+> then still shows as `INVITED` on the roster; `activatedAt` is set when a manager is created.
 
 > `src/controllers/managerEnrollmentsController.js`'s passenger payload (`requestSummary`) also
 > belongs in this doc once written. It resolves who a request is for from the enrolment's

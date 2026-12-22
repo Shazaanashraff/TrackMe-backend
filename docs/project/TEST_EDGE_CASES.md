@@ -1,6 +1,6 @@
 # CRUD Edge Cases & Test Guidance
 
-This document lists edge-case tests worth writing for the main CRUD surfaces (Auth, Bookings, Vehicles, Routes, Notifications, DriverTrips, Reviews). It is **guidance**, not the current contract: today an error response is `{ success: false, message, code? }` (see `src/middleware/errorHandler.js`), and only some endpoints set a machine `code`. Assert what the endpoint actually returns, and build fixtures with `tests/integration/factories.js`.
+This document lists edge-case tests worth writing for the main CRUD surfaces (Auth, Vehicles, Routes, Notifications, Transit/Places). It is **guidance**, not the current contract: today an error response is `{ success: false, message, code? }` (see `src/middleware/errorHandler.js`), and only some endpoints set a machine `code`. Assert what the endpoint actually returns, and build fixtures with `tests/integration/factories.js`.
 
 Principles
 - Always assert shape: JSON response includes `code` (string), `message` (human), and optional `details` (object/array) on errors.
@@ -19,42 +19,22 @@ Auth / Login
 - Server crash / DB down: 503 + `SERVICE_UNAVAILABLE`
 - Tests: unit test controller validation; integration test full login flow and token usage; E2E test UI login, token persistence, token expiry handling.
 
-Bookings (create/read/update/delete)
-- Create: missing vehicleId -> 400
-- Create: seat already taken -> 409 `BOOKING_CONFLICT`
-- Create: invalid seat number (negative, zero, >capacity) -> 422
-- Read: invalid id format -> 400; not found -> 404
-- Update: simultaneous seat allocation (race) -> test with concurrent requests; expect one 200 and one 409
-- Delete: unauthorized actor -> 403; admin cleanup path -> 200
-- Large payloads and extra fields: ignored but should validate types
-- Tests: unit test validation and service logic; integration test concurrent booking attempts and DB constraint behaviors; E2E test booking flow and UI feedback for failure codes.
-
 Vehicles
 - Create/update: invalid routeId -> 422 or 400
 - Read list: pagination edge (page=0, page>max) -> 400/empty list
-- Delete: vehicle with active bookings -> 409 or prevented
 - Tests: validate schema enforcement, broadcast side-effects (socket events) on updates.
 
 Routes
 - Create: duplicate name -> 409
 - Read: geo/stop arrays empty -> 422
-- Stats endpoints: boundary times (DST, leap seconds) -> verify deterministic results
 
 Notifications
 - Create: missing recipient -> 400
 - Fetch single: not found -> 404
-- Admin cleanup: permissions -> 403 for non-admin; idempotent DELETE -> 200
 
 Transit / Places (Google proxy)
 - Missing or too-short input -> 400, no upstream call
 - Upstream timeout or missing key -> 503; tests must stub the Google call
-
-Driver trips (POST /api/driver/trips/log)
-- Missing or malformed fields -> 400
-
-Reviews
-- Rate-limits on reviews per user/vehicle -> 429
-- Invalid rating values (0, 6) -> 422
 
 Common Edge Cases Across CRUD
 - Malformed JSON payload -> 400 + `MALFORMED_JSON`
@@ -72,7 +52,7 @@ Test Implementation Notes
 - Integration tests (Jest + supertest): spin a test server, stub external dependencies (maps, routing), assert DB state after operations, and verify socket broadcasts with `socket.io-client` when relevant.
 - Unit tests: mock DB models (Mongoose) and test controllers/services in isolation; assert thrown errors map to standard error responses.
 - E2E (Playwright): assert UI maps API error `code` -> shown user message; test token expiry/refresh and retry flows.
-- Stress tests: run high concurrency booking flows using load tools (k6 or artillery). Validate DB cleanup post-run.
+- Stress tests: run high-concurrency flows (e.g. QR boarding scans, live location) using load tools (k6 or artillery). Validate DB cleanup post-run.
 
 Assertions expected in every test
 - HTTP status

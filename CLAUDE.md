@@ -42,10 +42,9 @@ git config core.hooksPath .githooks
 | Socket.IO: live locations, rooms, auth | [`docs/modules/REALTIME.md`](docs/modules/REALTIME.md) |
 | Notifications + push delivery | [`docs/modules/NOTIFICATIONS.md`](docs/modules/NOTIFICATIONS.md) |
 | Rider–driver messages, broadcasts, absences | [`docs/modules/COMMUNICATIONS.md`](docs/modules/COMMUNICATIONS.md) |
-| Vehicles, reviews | [`docs/modules/BUSES.md`](docs/modules/BUSES.md) |
-| Bookings | [`docs/modules/BOOKINGS.md`](docs/modules/BOOKINGS.md) |
+| Vehicles | [`docs/modules/BUSES.md`](docs/modules/BUSES.md) |
 | Manager / super-admin accounts, shuttles, enrolment approvals, audit log | [`docs/modules/ADMIN.md`](docs/modules/ADMIN.md) |
-| Driver accounts, enrollment key, trip history | [`docs/modules/DRIVER.md`](docs/modules/DRIVER.md) |
+| Driver accounts, enrollment key | [`docs/modules/DRIVER.md`](docs/modules/DRIVER.md) |
 | Transit planning, places, walking paths, Google usage | [`docs/modules/ETA_TRANSIT.md`](docs/modules/ETA_TRANSIT.md) |
 | Mobile app update check + super-admin release publishing | [`docs/modules/APP_RELEASES.md`](docs/modules/APP_RELEASES.md) |
 | Sandbox backend + database for Developer Mode | [`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md) |
@@ -69,8 +68,8 @@ src/
     validators.js   Request validation
     rateLimiters.js, emailRateLimiter.js   HTTP + per-email limits
     errorHandler.js Central error → HTTP mapping
-  controllers/      Request handling + orchestration (33 controllers, grouped by domain)
-  models/           Mongoose schemas (28 models; shared/ holds the common account fields)
+  controllers/      Request handling + orchestration (30 controllers, grouped by domain)
+  models/           Mongoose schemas (25 models; shared/ holds the common account fields)
   services/         Background work: communications dispatcher, account-deletion sweeper,
                     stop-arrival notifier, push delivery
   socket/
@@ -84,11 +83,13 @@ src/
 ### Mounted API surface (`server.js`)
 
 `/api/auth` · `/api/vehicle` · `/api/routes` · `/api/notifications` · `/api/conversations`
-· `/api/absences` · `/api/bookings` · `/api/enrollments` · `/api/profiles` · `/api/riders`
+· `/api/absences` · `/api/enrollments` · `/api/profiles` · `/api/riders`
 · `/api/students` (old-client alias) · `/api/household/places` · `/api/super-admin`
-· `/api/manager` · `/api/vehicle-reviews` · `/api/places` · `/api/transit` · `/api/qr`
-· `/api/attendance` · `/api/app-releases` · `/api/driver` (trips, boarding, custom-routes,
+· `/api/manager` · `/api/places` · `/api/transit` · `/api/qr`
+· `/api/attendance` · `/api/app-releases` · `/api/driver` (boarding, custom-routes,
 messages, enrollment key). Health: `GET /health`, readiness: `GET /ready`.
+There is no bookings, vehicle-review or driver trip-history API: all three were removed on
+2026-12-22 because no app called them (see [`docs/CHANGES.md`](docs/CHANGES.md)).
 
 ### One login, four role collections
 

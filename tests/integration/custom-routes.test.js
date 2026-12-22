@@ -618,7 +618,7 @@ describe('who can see a custom route', () => {
     studentId: riderId, driverId: fleet.driver.id, managerId: fleet.manager.id, status: 'ACTIVE'
   });
 
-  it('never appears in a public list, search, paginated list, stops or stats - at any status', async () => {
+  it('never appears in a public list, search, paginated list or stops - at any status', async () => {
     const id = fleet.route.routeId;
     const hasId = (res) => JSON.stringify(res.body).includes(id);
 
@@ -635,9 +635,6 @@ describe('who can see a custom route', () => {
       ]);
       results.forEach((res) => expect(hasId(res)).toBe(false));
     }
-    const stats = await request(app).get('/api/routes/stats/overview');
-    const publicOnly = await Route.countDocuments({ isDeleted: false, origin: { $ne: 'RECORDED' } });
-    expect(stats.body.data.totalRoutes).toBe(publicOnly);
     await Route.updateOne({ routeId: id }, { $set: { status: 'PENDING_REVIEW' } });
   });
 

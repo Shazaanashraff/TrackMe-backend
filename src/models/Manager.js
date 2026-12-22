@@ -29,23 +29,10 @@ const managerSchema = applyAccountFields(new mongoose.Schema({
     ref: 'Organization',
     default: null
   },
-  // Manager provisioning (invite / password-reset by link). The super admin never
-  // learns a manager's password: on invite we email a one-time link carrying this
-  // token; the manager follows it to set their own password. `invitedAt` records
-  // the invite; `activatedAt` is stamped the first time they set a password (so the
-  // roster can show Invited vs Active). The token itself is stored hashed.
-  accountSetup: {
-    tokenHash: {
-      type: String,
-      default: null,
-      select: false
-    },
-    expiresAt: {
-      type: Date,
-      default: null,
-      select: false
-    }
-  },
+  // `invitedAt` is left over from the removed invite-by-email flow (managers who
+  // were invited before it went keep it); `activatedAt` is stamped when a super
+  // admin creates the manager with a password. Together they drive the roster's
+  // Invited vs Active status.
   invitedAt: {
     type: Date,
     default: null
