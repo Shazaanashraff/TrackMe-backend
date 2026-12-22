@@ -223,9 +223,11 @@ describe('driver broadcasting', () => {
     expect(again.data.sessionId).toBe(first.data.sessionId);
     expect(again.data.startedAt).toBe(first.data.startedAt);
 
-    // A journey that was ended properly starts a fresh session next time.
+    // A journey that was ended properly starts a fresh session next time. A new
+    // connection, so the per-socket start-tracking rate limit doesn't apply.
     await emit(driverClient, 'driver:stop-tracking', { vehicleId: vehicle.vehicleId });
-    const next = await emit(driverClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
+    const nextClient = await connect(driver.token);
+    const next = await emit(nextClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
     expect(next.success).toBe(true);
     expect(next.data.sessionId).not.toBe(first.data.sessionId);
   });
