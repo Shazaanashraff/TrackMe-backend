@@ -13,7 +13,7 @@ too.
 - Riders carry a reusable QR pass (a signed JWT) tied to their own account.
 - A driver scans the pass in the vehicle to record a BOARD or ALIGHT event.
 - The driver app shows a live "**X / Y on board**" count and a roster of who is aboard, where
-  Y = riders enrolled on the bus's route.
+  Y = riders enrolled with that driver.
 
 ## API surface
 
@@ -25,21 +25,21 @@ too.
 | GET | `/api/driver/boarding/roster` | `protect, requireDriver` | `boardingController.getBoardingRoster` |
 | GET | `/api/attendance/student/:studentId` | `protect` (self or managing admin) | `attendanceController.getStudentAttendance` |
 | GET | `/api/manager/attendance` | `protect, requireManager` | `managerAttendanceController.getManagerAttendance` |
-| PATCH | `/api/manager/routes/:routeId/qr` | `protect, requireManager` (owner) | `managerPrivateRoutesController` (QR toggle) |
+| PATCH | `/api/manager/routes/:routeId/qr` | `protect, requireManager` (owner) | `managerController.updateRouteQr` |
 
 ### GET /api/driver/boarding/roster
 
-Query: `busId` (required), `tripId` (optional; defaults to `${busId}#YYYY-MM-DD`).
+Query: `vehicleId` (required), `tripId` (optional; defaults to `${vehicleId}#YYYY-MM-DD`).
 
-Returns the driver's currently-assigned bus's roster for the trip:
+Returns the roster of the driver's currently-assigned vehicle for the trip:
 
 ```json
 {
   "success": true,
   "data": {
-    "busId": "BUS-1",
+    "vehicleId": "VEH-1",
     "routeId": "ROUTE-1",
-    "tripId": "BUS-1#2026-07-22",
+    "tripId": "VEH-1#2026-07-22",
     "enrolledCount": 20,
     "onBoardCount": 17,
     "roster": [
@@ -82,8 +82,8 @@ Returns the driver's currently-assigned bus's roster for the trip:
 - `src/controllers/boardingController.js` — `scanBoarding`, `getBoardingRoster`, `dayTripId`.
 - `src/controllers/{qr,attendance,managerAttendance}Controller.js`.
 - `src/routes/{qrRoutes,driverBoardingRoutes,attendanceRoutes}.js`.
-- `src/models/BoardingEvent.js`, `src/models/RouteMembership.js` (enrollment source),
-  `src/models/Route.js` (`qrEnabled`), `src/models/User.js` (`qrTokenVersion`).
+- `src/models/BoardingEvent.js`, `src/models/DriverEnrollment.js` (enrollment source),
+  `src/models/Route.js` (`qrEnabled`), `src/models/RiderProfile.js` / `src/models/User.js` (`qrTokenVersion`).
 - `src/utils/qrToken.js` (sign/verify), `src/utils/pushHelper.js` (boarding push).
 
 ## Data model (BoardingEvent)
@@ -102,10 +102,10 @@ same-type resend within that window.
 
 ## Authorization & security rules
 
-- Every driver endpoint re-checks bus ownership server-side:
-  `Bus.findOne({ busId, driverId: req.user._id, isDeleted:false })` → 404 otherwise.
-- The roster exposes enrolled rider names to the driver of that route's bus only — scoped strictly
-  to the caller's own assigned bus.
+- Every driver endpoint re-checks vehicle ownership server-side:
+  `Vehicle.findOne({ vehicleId, driverId: req.user._id, isDeleted:false })` → 404 otherwise.
+- The roster exposes enrolled rider names to that driver only — scoped strictly to the caller's own
+  assigned vehicle.
 - `qrEnabled` gates both scan and roster (403 when false).
 - `GET /api/attendance/student/:studentId` additionally grants access to anyone sharing the
   target's `identityId` — the account holder reading a managed child's attendance, or vice versa —

@@ -2,7 +2,8 @@
 
 Driver-recorded routes: a manager marks a vehicle "custom", its driver records the first
 5 rides, the rides are fitted to roads (OpenStreetMap map matching, no Google) and merged
-into one route, and the manager confirms it. Plan: [`CUSTOM_ROUTES_V2_PLAN.md`](../../../CUSTOM_ROUTES_V2_PLAN.md).
+into one route, and the manager confirms it. (The original v2 plan lived at the old monorepo root
+and is not in this repo; this doc is the source of truth.)
 
 **Status:** `SHIPPED` — replaces the v1 feature removed on 2026-08-04 (commit `f4bfff0`). v1 recorded
 once and had no way to merge rides or name the result; v2 is built on a different core.

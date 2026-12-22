@@ -163,25 +163,6 @@ exports.getUnreadCount = async (req, res, next) => {
   }
 };
 
-// @desc    Create notification (internal use)
-// Internal helper function - not exposed as route
-exports.createNotification = async (userId, type, title, message, data = {}) => {
-  try {
-    const notification = await Notification.create({
-      userId,
-      type,
-      title,
-      message,
-      data,
-      priority: 'MEDIUM'
-    });
-    return notification;
-  } catch (error) {
-    console.error('Error creating notification:', error);
-    return null;
-  }
-};
-
 // @desc    Get notification by ID
 // @route   GET /api/notifications/:notificationId
 exports.getNotificationById = async (req, res, next) => {
@@ -210,7 +191,7 @@ exports.getNotificationById = async (req, res, next) => {
 // @desc    Register (or refresh) this device's Expo push token for the caller
 // @route   POST /api/notifications/device-token
 // Used by QR Attendance push delivery (see
-// docs/features/qr-attendance/QR_ATTENDANCE_PLAN.md) and available to any push feature.
+// docs/modules/QR_ATTENDANCE.md) and available to any push feature.
 exports.registerDeviceToken = async (req, res, next) => {
   try {
     const token = String(req.body?.token || '').trim();

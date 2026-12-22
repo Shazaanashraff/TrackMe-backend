@@ -154,7 +154,7 @@ const routeSchema = new mongoose.Schema({
       estimatedTime: { type: Number, default: 0 }
     }
   },
-  // QR Attendance (see docs/features/qr-attendance/QR_SYSTEM.md). Manager-owned toggle —
+  // QR Attendance (see docs/modules/QR_ATTENDANCE.md). Manager-owned toggle —
   // when true, a driver's vehicle on this route may record BOARD/ALIGHT scans.
   qrEnabled: { type: Boolean, default: false }
 }, {

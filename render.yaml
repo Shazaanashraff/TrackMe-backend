@@ -23,9 +23,9 @@ services:
         value: 5000
       # These must be set in Render dashboard (don't put secrets in this file):
       # MONGODB_URI=<your-mongodb-uri>
-      # JWT_SECRET / REFRESH_TOKEN_SECRET / QR_JWT_SECRET / ROOM_KEY_SECRET /
-      #   ROOM_KEY_PEPPER / DRIVER_PASSWORD_KEY=<generate with:
+      # JWT_SECRET / QR_JWT_SECRET / DRIVER_PASSWORD_KEY=<generate with:
       #   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))">
+      # SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD=<first super-admin, created on boot>
       # CLIENT_ORIGINS=<comma-separated-urls, no wildcard in production>
 
 # Recommended Render dashboard setup:
@@ -33,7 +33,7 @@ services:
 # 2. Connect GitHub repository
 # 3. Select branch: main
 # 4. Deployment plan: Free
-# 5. Environment variables (Dashboard > Environment): see backend/.env.example for
+# 5. Environment variables (Dashboard > Environment): see .env.example for
 #    the full list. Never set ENABLE_DEV_OTP_ECHO. Keep ACCESS_TOKEN_EXPIRES_IN
 #    short (15m). JWT_EXPIRES_IN is no longer read.
 

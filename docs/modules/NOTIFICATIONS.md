@@ -79,7 +79,7 @@ badge optimistically and the count endpoint remains the truth.
 | `src/routes/notificationRoutes.js` | Route table. |
 | `src/controllers/notificationController.js` | List, unread count, read/read-all, delete, device-token, cleanup. |
 | `src/models/Notification.js` | Schema + the type enum + priority. |
-| `src/utils/notificationHelper.js` | Creates `Notification` documents from other controllers. |
+| `src/utils/notificationHelper.js` | `batchCreateNotifications` and `notifyAppUpdateAvailable` (the iOS release notice). Most features write `Notification` rows directly with `Notification.create` (boarding, enrolment decisions, communications, stop arrivals). |
 | `src/utils/pushHelper.js` | `sendBoardingPush`: Expo token filtering, chunking, ticket collection, `channelId: 'communications'`. |
 | `src/services/communicationPush.js` | Communication push jobs: leases, retries, receipts, token pruning. |
 | `src/controllers/boardingController.js` | The one caller of `sendBoardingPush`. |
@@ -108,7 +108,7 @@ its own.
 
 ```mermaid
 flowchart TD
-  A[Controller does something notable] --> B[notificationHelper → Notification doc]
+  A[Controller or service does something notable] --> B[Notification doc]
   B --> C[(MongoDB)]
   C --> D["GET /api/notifications (client polls/fetches)"]
   E[Driver scans a QR pass] --> F[boardingController]
@@ -137,9 +137,9 @@ flowchart TD
 
 | Effect | Trigger | Detail |
 |---|---|---|
-| Expo push | boarding/alighting scan | `sendBoardingPush`; `data.type = 'BOARDING_EVENT'` plus `eventId`, `boardingType`, `routeId`, `busId`. |
+| Expo push | boarding/alighting scan | `sendBoardingPush`; `data.type = 'BOARDING_EVENT'` plus `eventId`, `boardingType`, `routeId`, `vehicleId`. |
 | Socket | boarding/alighting scan | `attendance:event` — see [`REALTIME.md`](REALTIME.md). |
-| Notification doc | various controllers | via `notificationHelper`. |
+| Notification doc | various controllers and services | written directly (`Notification.create`), or via `notificationHelper` for app-release notices. |
 
 ## 8. Not visible in the API surface
 

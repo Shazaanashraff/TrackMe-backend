@@ -1,10 +1,10 @@
 # SANDBOX — TrackMe Backend
 
 **Status:** `SHIPPED` — Phase 1 of Developer Mode. Second backend process, own database, manual
-seed/reset. See [`../../../DEVELOPER_MODE_PLAN.md`](../../../DEVELOPER_MODE_PLAN.md) for the full
-design and the "Locked decisions" this module must not deviate from.
+seed/reset. (The original Developer Mode design plan lived at the old monorepo root and is not part
+of this repo; this doc is now the source of truth for the backend side.)
 
-**Consumed by:** web-admin's Developer page — [`../../web-admin/docs/modules/DEVELOPER_MODE.md`](../../../web-admin/docs/modules/DEVELOPER_MODE.md).
+**Consumed by:** web-admin's Developer page — [`web-admin/docs/modules/DEVELOPER_MODE.md`](../../../web-admin/docs/modules/DEVELOPER_MODE.md).
 
 ---
 

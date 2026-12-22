@@ -6,7 +6,7 @@
  * stop onto the closest bus_station / bus_stop / transit_station, then rewrites
  * every route's stops by name. Run once; re-runnable (idempotent-ish).
  *
- * Run:  node scripts/snap-stops-to-busstops.js
+ * Run:  node scripts/snap-stops-to-vehiclestops.js  (or: npm run snap:stops)
  * Needs: GOOGLE_PLACES_KEY in .env and the Places API (New) enabled.
  *
  * After running, RESTART the backend so the in-memory road-path cache recomputes.

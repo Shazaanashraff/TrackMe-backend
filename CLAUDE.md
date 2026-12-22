@@ -36,18 +36,19 @@ git config core.hooksPath .githooks
 |---|---|
 | Sign-up / login / JWT / refresh / roles | [`docs/modules/AUTH.md`](docs/modules/AUTH.md) |
 | Routes CRUD, geometry, stops | [`docs/modules/ROUTES.md`](docs/modules/ROUTES.md) |
-| Private routes: room key, join approval, membership | [`docs/modules/PRIVATE_ROUTES.md`](docs/modules/PRIVATE_ROUTES.md) |
+| Rider profiles (a parent's children, an office's staff), household reads | [`docs/modules/PROFILES.md`](docs/modules/PROFILES.md) |
 | Driver-recorded custom routes + road snapping | [`docs/modules/CUSTOM_ROUTES.md`](docs/modules/CUSTOM_ROUTES.md) |
 | QR passes + boarding/attendance events | [`docs/modules/QR_ATTENDANCE.md`](docs/modules/QR_ATTENDANCE.md) |
 | Socket.IO: live locations, rooms, auth | [`docs/modules/REALTIME.md`](docs/modules/REALTIME.md) |
 | Notifications + push delivery | [`docs/modules/NOTIFICATIONS.md`](docs/modules/NOTIFICATIONS.md) |
 | Rider–driver messages, broadcasts, absences | [`docs/modules/COMMUNICATIONS.md`](docs/modules/COMMUNICATIONS.md) |
-| Buses, reviews | [`docs/modules/BUSES.md`](docs/modules/BUSES.md) |
+| Vehicles, reviews | [`docs/modules/BUSES.md`](docs/modules/BUSES.md) |
 | Bookings | [`docs/modules/BOOKINGS.md`](docs/modules/BOOKINGS.md) |
-| Manager / super-admin accounts, audit log | [`docs/modules/ADMIN.md`](docs/modules/ADMIN.md) |
-| Driver accounts + earnings | [`docs/modules/DRIVER.md`](docs/modules/DRIVER.md) |
-| ETA, transit planning, places, walking paths | [`docs/modules/ETA_TRANSIT.md`](docs/modules/ETA_TRANSIT.md) |
+| Manager / super-admin accounts, shuttles, enrolment approvals, audit log | [`docs/modules/ADMIN.md`](docs/modules/ADMIN.md) |
+| Driver accounts, enrollment key, trip history | [`docs/modules/DRIVER.md`](docs/modules/DRIVER.md) |
+| Transit planning, places, walking paths, Google usage | [`docs/modules/ETA_TRANSIT.md`](docs/modules/ETA_TRANSIT.md) |
 | Mobile app update check + super-admin release publishing | [`docs/modules/APP_RELEASES.md`](docs/modules/APP_RELEASES.md) |
+| Sandbox backend + database for Developer Mode | [`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md) |
 | Test coverage + traceability | [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) |
 | What triggers a doc/test update | [`docs/QA_UPDATE_TRIGGERS.md`](docs/QA_UPDATE_TRIGGERS.md) |
 
@@ -63,27 +64,38 @@ src/
   routes/*Routes.js Route tables only — path + middleware + controller fn.
   middleware/
     auth.js         protect, optionalAuth, requireRoles, requireDriver, requireUser,
-                    requireAdmin, requireManager, requireSuperAdmin
+                    requireManagerOrAbove, requireManager, requireSuperAdmin,
+                    requireOwnProfile, requirePrimaryProfile
     validators.js   Request validation
+    rateLimiters.js, emailRateLimiter.js   HTTP + per-email limits
     errorHandler.js Central error → HTTP mapping
-  controllers/      Request handling + orchestration (21 controllers, grouped by domain)
-  models/           Mongoose schemas (18 models)
-  socket/socketHandler.js   Rooms, auth, live-location fan-out, membership enforcement
-  utils/            roomKey (AES-GCM+HMAC), qrToken, roadSnap, geo, pushHelper,
-                    notificationHelper, accountRegistry, ensureSuperAdminAccount
+  controllers/      Request handling + orchestration (33 controllers, grouped by domain)
+  models/           Mongoose schemas (28 models; shared/ holds the common account fields)
+  services/         Background work: communications dispatcher, account-deletion sweeper,
+                    stop-arrival notifier, push delivery
+  socket/
+    socketHandler.js  Connection auth, QR-attendance rooms (join-route / leave-route)
+    liveTracking.js   Driver GPS in, vehicle:* and shuttle:* fan-out, staleness sweep
+  utils/            accountRegistry + identityRegistry, tokens, sessions, qrToken, enrollmentKey,
+                    roadSnap + mapMatch/, geo, pushHelper, notificationHelper,
+                    vehicleOrganization, ensureSuperAdminAccount, …
 ```
 
 ### Mounted API surface (`server.js`)
 
-`/api/auth` · `/api/bus` · `/api/routes` · `/api/notifications` · `/api/eta` · `/api/bookings`
-· `/api/driver-earnings` · `/api/super-admin` · `/api/manager` · `/api/bus-reviews`
-· `/api/places` · `/api/transit` · `/api/custom-routes` · `/api/qr` · `/api/attendance`
-· `/api/app-releases` · driver boarding routes. Health: `GET /health`.
+`/api/auth` · `/api/vehicle` · `/api/routes` · `/api/notifications` · `/api/conversations`
+· `/api/absences` · `/api/bookings` · `/api/enrollments` · `/api/profiles` · `/api/riders`
+· `/api/students` (old-client alias) · `/api/household/places` · `/api/super-admin`
+· `/api/manager` · `/api/vehicle-reviews` · `/api/places` · `/api/transit` · `/api/qr`
+· `/api/attendance` · `/api/app-releases` · `/api/driver` (trips, boarding, custom-routes,
+messages, enrollment key). Health: `GET /health`, readiness: `GET /ready`.
 
-### Accounts are four collections, not one
+### One login, four role collections
 
-`User`, `Driver`, `Manager`, `SuperAdmin` are separate models resolved through
-`utils/accountRegistry.js` (`findAccountById`). `protect` uses it to hydrate `req.user`
+A person's login is an `Identity` (email + password). Their role profiles live in four separate
+collections — `User` (riders; one identity may hold several rider profiles), `Driver`, `Manager`,
+`SuperAdmin` — linked by `identityId` and resolved through `utils/accountRegistry.js`
+(`findAccountById`) and `utils/identityRegistry.js`. `protect` uses them to hydrate `req.user`
 regardless of account type — see [`docs/modules/AUTH.md`](docs/modules/AUTH.md).
 
 ---
@@ -116,12 +128,13 @@ npm test                 # node --test smoke suite
 npm run test:integration # jest integration suite
 ```
 
-Seed/simulation helpers live in `scripts/` (`npm run seed:routes`, `simulate`, …). The scripts
-that used to seed demo managers/drivers/buses (`seed`, `seed:buses`, `seed:manager-buses`) were
-removed — they created `Manager`/`Driver` documents directly with no `identityId`, which the
-identity model (see [`docs/modules/AUTH.md`](docs/modules/AUTH.md)) requires to log in. A
-replacement that goes through `createIdentityWithProfile` has not been written yet **for the dev
-database** — `scripts/seed-sandbox.js` is that replacement, but scoped to the sandbox database
-only (see [`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md)).
+Seed/simulation helpers live in `scripts/` (`npm run seed:routes`, `seed:wp`,
+`seed:start-journeys`, `snap:stops`, plus one-off `migrate:*` / `reconcile:*` scripts). The
+scripts that used to seed demo managers/drivers/vehicles were removed — they created
+`Manager`/`Driver` documents directly with no `identityId`, which the identity model (see
+[`docs/modules/AUTH.md`](docs/modules/AUTH.md)) requires to log in. A replacement that goes
+through `createIdentityWithProfile` has not been written yet **for the dev database** —
+`scripts/seed-sandbox.js` is that replacement, but scoped to the sandbox database only (see
+[`docs/modules/SANDBOX.md`](docs/modules/SANDBOX.md)).
 Environment + deploy config: [`SETUP.md`](SETUP.md), `render.yaml`, and
 [`docs/guides/RELEASING.md`](docs/guides/RELEASING.md).

@@ -1,5 +1,5 @@
 // Expo push delivery for QR boarding/alighting events.
-// See docs/features/qr-attendance/QR_ATTENDANCE_PLAN.md "Push notifications".
+// See docs/modules/QR_ATTENDANCE.md.
 const { Expo } = require('expo-server-sdk');
 const User = require('../models/User');
 

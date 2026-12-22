@@ -1,6 +1,7 @@
-# BUSES — TrackMe Backend
+# BUSES (vehicles) — TrackMe Backend
 
-Bus records and rider reviews.
+Vehicle records and rider reviews. The code calls them *vehicles* (`/api/vehicle`,
+`/api/vehicle-reviews`); the file keeps its old name because the client repos link to it.
 
 **Status:** `PLANNED (doc)` — the code is shipped; **this document is not yet written**.
 Do not treat its absence as "no such feature". Read the source below, then fill this file in
@@ -9,7 +10,7 @@ of your next change here — that is the change protocol, not optional extra wor
 
 ## Source of truth until this doc exists
 
-`src/routes/busRoutes.js`, `src/routes/busReviewRoutes.js`, `src/controllers/busController.js`, `src/controllers/busReviewController.js`, `src/models/Bus.js`, `src/models/BusReview.js`
+`src/routes/vehicleRoutes.js`, `src/routes/vehicleReviewRoutes.js`, `src/controllers/vehicleController.js`, `src/controllers/vehicleReviewController.js`, `src/models/Vehicle.js`, `src/models/VehicleReview.js`, `src/utils/vehicleOrganization.js`, `src/utils/vehiclePlateGuard.js`, `src/utils/numberPlate.js`
 
 > **Vehicle writes on `vehicleController`** (2026-12-11). `POST /api/vehicle/register` (a driver
 > registering a vehicle themselves) is removed; vehicles are only created through

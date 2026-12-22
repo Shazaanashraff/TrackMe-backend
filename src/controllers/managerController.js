@@ -277,8 +277,8 @@ exports.updateManagerVehicle = async (req, res, next) => {
     }
 
     if (updateData.routeId) {
-      // A manager may assign a PUBLIC route or one of their own named (ACTIVE)
-      // PRIVATE custom routes — never another manager's private route.
+      // A manager may assign a catalogue route (no managerId) or one of their own
+      // custom routes — never another manager's.
       // A custom route still being recorded or reviewed cannot be handed to another
       // vehicle; a vehicle may keep the one it is already on (e.g. a rename).
       const changingRoute = updateData.routeId !== vehicle.routeId;

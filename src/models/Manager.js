@@ -7,8 +7,8 @@ const managerSchema = applyAccountFields(new mongoose.Schema({
     trim: true,
     default: ''
   },
-  // Scopes which province's routes/vehicles this manager manages.
-  // See scripts/assign-provinces-and-managers.js.
+  // Scopes which province's routes/vehicles this manager manages (checked when a
+  // super admin assigns vehicles — see superAdminController).
   province: {
     type: String,
     trim: true,

@@ -113,7 +113,7 @@ router.post('/enrollment-requests/:id/reject', rejectManagerEnrollmentRequest);
 // list above is what surfaces them in the first place.
 router.delete('/enrollment-requests/:id', removeManagerEnrollment);
 
-// QR Attendance (see docs/features/qr-attendance/QR_SYSTEM.md)
+// QR Attendance (see docs/modules/QR_ATTENDANCE.md)
 router.get('/attendance', getManagerAttendance);
 router.patch('/routes/:routeId/qr', updateRouteQr);
 

@@ -23,6 +23,22 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-12-22 — Stale docs and legacy code cleanup
+- **Branch:** claude/project-thread-2yu7g9
+- **Modules touched:** docs across the board; notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md)), enrollments, scripts
+- **What changed:**
+  - Docs brought in line with the code: CLAUDE.md (real mounted API surface, 33 controllers / 28 models, Identity account model, utils list), README.md + SETUP.md (super-admin comes from `SUPERADMIN_*` env, no hardcoded login; seed steps; Node 20; removed room-key env rows), `.env.example` (dropped `ROOM_KEY_*` and unused `REFRESH_TOKEN_SECRET`; added `SUPERADMIN_*`, optional auth switches, enrollment-key secret, dedicated Google keys), `render.yaml`, module stubs (BUSES/DRIVER/ADMIN source lists now name the vehicle/driver-trip files that exist; ETA_TRANSIT no longer promises an ETA endpoint), QR_ATTENDANCE (`vehicleId`, not `busId`), REALTIME (added the `shuttle:*` socket events), TESTING_GUIDE (dropped rows for test files that do not exist), TEST_PLAN_INTEGRATION / TEST_PLAN_E2E / TEST_EDGE_CASES (vehicle endpoints, no ETA/earnings), ADDING_A_TEST (in-memory Mongo recipe), RELEASING, `scripts/check-docs.mjs` module map. PRIVATE_ROUTES.md is now a short "removed" note (web-admin links to it).
+  - Removed finished one-off docs: PROGRESS, RESTRUCTURE_PLAN, SELF_CONTAINED_CHECKLIST, AUDITDONE, BLOCKED.md, TEST_DATA_REFERENCE, `docs/project/` PHASE_* checklists, IMPLEMENTATION_RUNBOOK, ROOT_STATE, QA_TRACEABILITY_INDEX, TEST_PLAN_INTEGRATION_DETAILED.
+  - Removed dead code: `src/utils/students.js` (nothing required it), six unused `notificationHelper` functions, `notificationController.createNotification`, `enrollmentController.redeemEnrollmentKeyLegacy` (never mounted), unused `tests/mock.json`.
+  - Removed broken or obsolete scripts: `seed-shuttle-orgs.js` (required the deleted roomKey util) + its `scripts/data/shuttle-orgs-pins.json` output, `migrate-private-routes.js` and `backfill-route-visibility.js` (write fields the Route schema no longer has), `seed.js`, and `seed-test-vehicles.js` / `seed-manager-vehicles-per-route.js` with their `seed:vehicles` / `seed:manager-vehicles` npm scripts (renamed copies of the seeds removed earlier for creating accounts with no Identity).
+  - Fixed code comments pointing at docs that do not exist (`docs/features/qr-attendance/*`, `DEVELOPER_MODE_PLAN.md`, `todos/active/...`).
+- **Why:** owner asked for a stale-docs and legacy-code cleanup.
+- **Contract impact:** none — no mounted endpoint, response shape or socket event changed.
+- **Tests:** none added; removed code had no tests. `node --check` on every edited JS file; CI runs `npm test`.
+- **Docs updated:** listed above.
+- **Migration:** none
+- **Follow-ups / known issues:** `utils/accountSetup.js` is required by nothing, so no code issues invite/reset links any more, yet `/api/auth/account-setup/*` and web-admin's `/activate` page remain. `tests/googleShortName.test.js` and `tests/shuttle-assignment.integration.test.js` sit outside every test command. `@babel/parser` devDependency looks unused.
+
 ## 2026-12-11: The vehicle owns the organization; one way to create vehicles and drivers
 - **Branch:** feature/vehicle-owns-organization
 - **Modules touched:** admin ([ADMIN.md](modules/ADMIN.md)), driver ([DRIVER.md](modules/DRIVER.md)), vehicles ([BUSES.md](modules/BUSES.md))

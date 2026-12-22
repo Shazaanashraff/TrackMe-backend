@@ -16,7 +16,7 @@ You are the TODO routine for the **backend** (Express + Mongoose + Socket.IO). F
    `Dep` are all `[x]`, by priority then lowest number. None eligible → report and **stop.**
 
 4. **Implement:** branch `todo/NNN-slug` off `main`. Read `todos/active/NNN-slug.md` fully + every
-   doc it cites (esp. any `docs/features/*/*.md` plan). Implement its *Step-by-step* exactly; honour
+   doc it cites (esp. the matching `docs/modules/*.md`). Implement its *Step-by-step* exactly; honour
    *Out of scope*. Guardrails (CLAUDE.md): controllers stay thin; models own schema; keep auth +
    socket contracts stable; every contract change gets an integration test + a `docs/TESTING_GUIDE.md`
    row. Never log secrets/tokens.

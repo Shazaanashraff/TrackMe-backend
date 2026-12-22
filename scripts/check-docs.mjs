@@ -36,13 +36,14 @@ function git(...a) {
 /** Path globs that belong to each module doc. A file may match several. */
 const MODULES = [
   { doc: 'docs/modules/AUTH.md', label: 'auth', match: [
-    /authController/, /authRoutes/, /^src\/middleware\/auth\./, /^src\/middleware\/validators\./,
-    /accountRegistry/, /ensureSuperAdminAccount/,
-    /^src\/models\/(User|Driver|Manager|SuperAdmin)\./,
+    /authController/, /accountController/, /authRoutes/, /^src\/middleware\/auth\./,
+    /^src\/middleware\/validators\./, /accountRegistry/, /identityRegistry/, /ensureSuperAdminAccount/,
+    /^src\/utils\/(tokens|sessions|passwordReset)\./,
+    /^src\/models\/(Identity|User|Driver|Manager|SuperAdmin)\./, /^src\/models\/shared\//,
   ]},
-  { doc: 'docs/modules/PRIVATE_ROUTES.md', label: 'private-routes', match: [
-    /routeAccessController/, /managerPrivateRoutesController/, /^src\/utils\/roomKey\./,
-    /^src\/models\/(RouteMembership|RouteJoinRequest|RouteKeyAttempt)\./,
+  { doc: 'docs/modules/PROFILES.md', label: 'profiles', match: [
+    /profileController/, /profileRoutes/, /riderRoutes/, /studentRoutes/, /studentController/,
+    /^src\/utils\/(riders|riderTag|riderRole|avatar)\./, /^src\/models\/(RiderProfile|StudentProfile)\./,
   ]},
   { doc: 'docs/modules/ROUTES.md', label: 'routes', match: [
     /routeController/, /routeGeometryController/, /routeRoutes/, /^src\/models\/Route\./,
@@ -66,23 +67,33 @@ const MODULES = [
     /notificationController/, /notificationRoutes/, /^src\/utils\/(pushHelper|notificationHelper)\./,
     /^src\/models\/Notification\./,
   ]},
-  { doc: 'docs/modules/BUSES.md', label: 'buses', match: [
-    /busController/, /busRoutes/, /busReviewController/, /busReviewRoutes/,
-    /^src\/models\/(Bus|BusReview)\./,
+  { doc: 'docs/modules/BUSES.md', label: 'vehicles', match: [
+    /vehicleController/, /vehicleRoutes/, /vehicleReviewController/, /vehicleReviewRoutes/,
+    /^src\/models\/(Vehicle|VehicleReview)\./,
   ]},
   { doc: 'docs/modules/BOOKINGS.md', label: 'bookings', match: [
     /bookingController/, /bookingRoutes/, /^src\/models\/Booking\./,
   ]},
   { doc: 'docs/modules/ADMIN.md', label: 'admin', match: [
     /managerController/, /managerRoutes/, /superAdminController/, /superAdminRoutes/,
-    /^src\/models\/(ManagerAuditLog|ManagerBusRequest)\./,
+    /managerDriversController/, /managerEnrollmentsController/, /managerShuttlesController/,
+    /superAdminDiagnosticsController/,
+    /^src\/models\/(ManagerAuditLog|ManagerVehicleRequest|Organization|Shuttle)\./,
   ]},
   { doc: 'docs/modules/DRIVER.md', label: 'driver', match: [
-    /driverEarningsController/, /driverEarningsRoutes/, /^src\/models\/DriverEarnings\./,
+    /driverAccountController/, /driverAccountRoutes/, /driverTripController/, /driverTripRoutes/,
+    /^src\/models\/DriverTrip\./, /^src\/utils\/driverCode\./,
+  ]},
+  { doc: 'docs/modules/COMMUNICATIONS.md', label: 'communications', match: [
+    /communicationController/, /communicationRoutes/, /^src\/services\/communication/,
+    /^src\/models\/Communication\./, /^src\/utils\/communicationTemplates\./,
+  ]},
+  { doc: 'docs/modules/APP_RELEASES.md', label: 'app-releases', match: [
+    /appReleaseController/, /appReleaseRoutes/, /^src\/models\/AppRelease\./,
   ]},
   { doc: 'docs/modules/ETA_TRANSIT.md', label: 'eta-transit', match: [
-    /etaController/, /etaRoutes/, /transitController/, /transitRoutes/,
-    /placesController/, /placesRoutes/, /walkController/, /^src\/utils\/geo\./,
+    /transitController/, /transitRoutes/, /placesController/, /placesRoutes/, /walkController/,
+    /^src\/utils\/(geo|googleApiUsage)\./, /^src\/models\/GoogleApiUsage\./,
   ]},
 ];
 
@@ -132,7 +143,7 @@ for (const m of MODULES) {
 if (touched(/^tests\/|\.test\.js$/) && !changedDoc('docs/TESTING_GUIDE.md')) {
   findings.push(
     'tests changed but docs/TESTING_GUIDE.md was not updated.\n' +
-    '     Every test needs a traceability row (and a QA_TRACEABILITY_INDEX entry).'
+    '     Every test needs a traceability row.'
   );
 }
 

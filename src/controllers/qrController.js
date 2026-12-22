@@ -1,4 +1,4 @@
-// Rider-facing QR endpoints — see docs/features/qr-attendance/QR_SYSTEM.md.
+// Rider-facing QR endpoints — see docs/modules/QR_ATTENDANCE.md.
 const jwt = require('jsonwebtoken');
 const { signQr } = require('../utils/qrToken');
 const { findOwnedRider } = require('../utils/riders');

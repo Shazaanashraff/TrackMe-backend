@@ -1,6 +1,6 @@
 # ADMIN (manager / super-admin) — TrackMe Backend
 
-Manager and super-admin account management, bus requests, and the audit log. Every manager endpoint must scope to the caller's own resources.
+Manager and super-admin account management, vehicle requests, and the audit log. Every manager endpoint must scope to the caller's own resources.
 
 **Status:** `PLANNED (doc)` — the code is shipped; **this document is not yet written**.
 Do not treat its absence as "no such feature". Read the source below, then fill this file in
@@ -9,7 +9,7 @@ of your next change here — that is the change protocol, not optional extra wor
 
 ## Source of truth until this doc exists
 
-`src/routes/managerRoutes.js`, `src/routes/superAdminRoutes.js`, `src/controllers/managerController.js`, `src/controllers/superAdminController.js`, `src/models/ManagerAuditLog.js`, `src/models/ManagerBusRequest.js`
+`src/routes/managerRoutes.js`, `src/routes/superAdminRoutes.js`, `src/controllers/managerController.js`, `src/controllers/managerDriversController.js`, `src/controllers/managerEnrollmentsController.js`, `src/controllers/managerShuttlesController.js`, `src/controllers/superAdminController.js`, `src/controllers/superAdminDiagnosticsController.js`, `src/models/ManagerAuditLog.js`, `src/models/ManagerVehicleRequest.js`, `src/models/Organization.js`, `src/models/Shuttle.js`
 
 > `getOperationsOverview`/`getManagerById`'s Booking/VehicleReview KPI aggregations no longer
 > `$lookup` against `vehicles` — they `$match` directly on the already-indexed `vehicleId`

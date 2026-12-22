@@ -20,7 +20,7 @@ Read with `ROUTINE.md`. Guardrails for any backend todo run.
   test.
 
 ## Cross-repo features
-- When a todo is part of a cross-repo feature, its spec cites the plan under `docs/features/<feature>/`.
+- When a todo is part of a cross-repo feature, its spec cites the module doc under `docs/modules/`.
   Downstream app todos depend on the backend contract landing first — don't break the documented shape.
 
 ## When unsure
