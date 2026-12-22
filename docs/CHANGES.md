@@ -23,6 +23,20 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ---
 
+## 2026-12-22 — Profile picture: old save and read endpoints answered with no picture
+- **Branch:** claude/project-thread-x2nlcr
+- **Modules touched:** auth ([AUTH.md](modules/AUTH.md)), profiles ([PROFILES.md](modules/PROFILES.md))
+- **What changed:**
+  - `PUT /api/auth/avatar` saved the picture but answered with `avatarUrl: ''`, because `avatarUrl` is `select:false` on every account schema and the updated doc came back without it. It now selects the field back, so the response carries the saved picture.
+  - `GET /api/profiles/:id/avatar` always answered `''` for the same reason (`requireOwnProfile` loads the profile without the picture). It now reads the field explicitly.
+  - The current rider app saves pictures through `PATCH /api/riders/:id`, which was already right; these two are kept for older app installs.
+- **Why:** coordinator ask to check the profile picture save; issue linked from the PR.
+- **Contract impact:** none (responses now match what was documented).
+- **Tests:** `tests/integration/auth.test.js` avatar block reads the stored picture by user id with `+avatarUrl` (email lives on the Identity); `profiles.test.js` avatar case now passes unchanged.
+- **Docs updated:** this entry, AUTH.md note.
+- **Migration:** none
+- **Follow-ups / known issues:** none
+
 ## 2026-12-22 — Remove bookings, reviews, trip history, invite links and four unused endpoints
 - **Branch:** claude/project-thread-2yu7g9
 - **Modules touched:** bookings ([BOOKINGS.md](modules/BOOKINGS.md), now a removed-feature note), vehicles ([BUSES.md](modules/BUSES.md)), driver ([DRIVER.md](modules/DRIVER.md)), auth ([AUTH.md](modules/AUTH.md)), admin ([ADMIN.md](modules/ADMIN.md)), routes ([ROUTES.md](modules/ROUTES.md)), notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md)), sandbox ([SANDBOX.md](modules/SANDBOX.md))

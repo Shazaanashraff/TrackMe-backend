@@ -265,10 +265,14 @@ describe('Auth Integration - PUT /api/auth/avatar (profile picture)', () => {
   const VALID_AVATAR =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   let token;
+  let userId;
 
   beforeAll(async () => {
-    ({ token } = await createRider({ ...AVATAR_USER }));
+    ({ token, id: userId } = await createRider({ ...AVATAR_USER }));
   });
+
+  // The email lives on the Identity, and avatarUrl is select:false on User.
+  const storedAvatar = async () => (await User.findById(userId).select('+avatarUrl').lean()).avatarUrl;
 
   test('login returns an (empty) avatarUrl field by default', async () => {
     const res = await request(app)
@@ -289,8 +293,7 @@ describe('Auth Integration - PUT /api/auth/avatar (profile picture)', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.user.avatarUrl).toBe(VALID_AVATAR);
 
-    const stored = await User.findOne({ email: AVATAR_USER.email });
-    expect(stored.avatarUrl).toBe(VALID_AVATAR);
+    expect(await storedAvatar()).toBe(VALID_AVATAR);
   });
 
   test('rejects a non-image / malformed data URL with 400', async () => {
@@ -327,8 +330,7 @@ describe('Auth Integration - PUT /api/auth/avatar (profile picture)', () => {
     expect(res.status).toBe(200);
     expect(res.body.user.avatarUrl).toBe('');
 
-    const stored = await User.findOne({ email: AVATAR_USER.email });
-    expect(stored.avatarUrl).toBe('');
+    expect(await storedAvatar()).toBe('');
   });
 
   test('rejects when unauthenticated', async () => {
