@@ -35,13 +35,11 @@ jobs:
           QR_JWT_SECRET: ci-integration-qr-secret-not-used-anywhere-else
           DRIVER_ENROLLMENT_KEY_SECRET: ci-integration-enrollment-secret-not-used-anywhere-else
 
-  baseline:
-    name: Same suites on main (baseline)
+  full:
+    name: Full suite (survey of older failures)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -59,7 +57,7 @@ jobs:
           cat mongo.log
           grep -q READY mongo.log
       - name: Jest (touched suites)
-        run: npx jest tests/integration/ws/live-tracking.test.js tests/integration/vehicle-live-endpoint.test.js tests/integration/manager-vehicle-create.test.js tests/integration/ws/stop-arrival.test.js tests/integration/ws/custom-route-end-to-end.test.js
+        run: npx jest --silent 2>&1 | grep -E '✕|FAIL|Tests:|Test Suites:' || true
         env:
           NODE_ENV: test
           MONGODB_TEST_URI: mongodb://127.0.0.1:27017/trackme_test?replicaSet=testset
