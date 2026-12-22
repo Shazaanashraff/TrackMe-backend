@@ -68,11 +68,26 @@ async function issue(shuttleId, replaced = null) {
   throw new Error('Could not issue a unique shuttle enrollment key');
 }
 
+// A concurrent first reveal must never rotate a key already handed out.
+async function ensureShuttleKey(shuttleId, session = null) {
+  const key = createDisplayKey();
+  try {
+    return await ShuttleEnrollmentKey.findOneAndUpdate({ shuttleId }, {
+      $setOnInsert: { shuttleId, lookupHash: hash(key), ...encrypt(key) }
+    }, { upsert: true, new: true, session }).select(SECRET_FIELDS);
+  } catch (error) {
+    if (session || error.code !== 11000) throw error;
+    const existing = await load(shuttleId);
+    if (!existing) throw error;
+    return existing;
+  }
+}
+
 async function getShuttleEnrollmentKeyState(shuttleId) {
   const record = await load(shuttleId);
   return record
     ? { enrollmentKey: decrypt(record), canRevert: Boolean(record.previous) }
-    : { enrollmentKey: await issue(shuttleId), canRevert: false };
+    : { enrollmentKey: decrypt(await ensureShuttleKey(shuttleId)), canRevert: false };
 }
 
 async function rotateShuttleEnrollmentKey(shuttleId) {
@@ -99,6 +114,7 @@ async function findShuttleIdByEnrollmentKey(value) {
 }
 
 module.exports = {
+  ensureShuttleKey,
   getShuttleEnrollmentKeyState,
   rotateShuttleEnrollmentKey,
   revertShuttleEnrollmentKey,

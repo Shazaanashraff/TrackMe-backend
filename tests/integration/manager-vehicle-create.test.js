@@ -154,15 +154,17 @@ describe('POST /api/manager/vehicle-accounts', () => {
     expect(vehicle.routeName).toBeNull();
   });
 
-  it('lets the new vehicle be picked straight away on the Drivers page', async () => {
+  it('leaves the new vehicle unassigned, ready to pair from Vehicles', async () => {
     const res = await create({ numberPlate: 'PF-2343' });
 
+    // Drivers are created on their own; the Drivers form no longer takes a vehicle.
     const driver = await request(app).post('/api/manager/drivers').set(...auth()).send({
-      name: 'Second Driver', password: 'DriverPass1!', vehicleNumber: 'pf- 2343'
+      name: 'Second Driver', password: 'DriverPass1!'
     });
 
     expect(driver.status).toBe(201);
-    expect(driver.body.data.vehicle.vehicleId).toBe(res.body.data.vehicle.vehicleId);
+    const stored = await Vehicle.findOne({ vehicleId: res.body.data.vehicle.vehicleId }).lean();
+    expect(stored.driverId ?? null).toBeNull();
   });
 
   it('refuses a plate already in use', async () => {

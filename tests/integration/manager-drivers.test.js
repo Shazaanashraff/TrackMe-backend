@@ -308,22 +308,6 @@ describe('POST /api/manager/drivers: the organization comes from the vehicle', (
     ...overrides
   });
 
-  it('gives the driver their vehicle\'s organization', async () => {
-    const org = await Organization.create({ name: `Royal ${Date.now()}`, serviceType: 'SCHOOL' });
-    const vehicle = await makeOrgVehicle(org);
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.numberPlate }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.organization).toMatchObject({ name: org.name, serviceType: 'SCHOOL' });
-    expect(String((await Driver.findById(res.body.data._id).lean()).organization)).toBe(String(org._id));
-
-    const listed = await request(app).get('/api/manager/drivers').set(...auth());
-    const row = listed.body.data.find((d) => d._id === res.body.data._id);
-    expect(row.organization.name).toBe(org.name);
-  });
-
   it('ignores an organization sent for the driver, and creates none inline', async () => {
     const org = await Organization.create({ name: `Ignored ${Date.now()}`, serviceType: 'OFFICE' });
     const name = `Inline Campus ${Date.now()}`;
@@ -345,27 +329,15 @@ describe('POST /api/manager/drivers: the organization comes from the vehicle', (
     expect(res.body.data.organization).toBeNull();
   });
 
-  it('clears the organization of the driver a vehicle is moved off', async () => {
-    const org = await Organization.create({ name: `Moved ${Date.now()}`, serviceType: 'SCHOOL' });
-    const vehicle = await makeOrgVehicle(org);
-    const first = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ name: 'First Holder', vehicleNumber: vehicle.numberPlate }));
-    expect(String((await Driver.findById(first.body.data._id).lean()).organization)).toBe(String(org._id));
-
-    const second = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ name: 'Second Holder', vehicleNumber: vehicle.numberPlate }));
-
-    expect(second.status).toBe(201);
-    expect(String((await Driver.findById(second.body.data._id).lean()).organization)).toBe(String(org._id));
-    expect((await Driver.findById(first.body.data._id).lean()).organization).toBeNull();
-  });
-
   it('moves the driver\'s copy when the vehicle\'s organization changes', async () => {
     const before = await Organization.create({ name: `Before ${Date.now()}`, serviceType: 'SCHOOL' });
     const after = await Organization.create({ name: `After ${Date.now()}`, serviceType: 'OFFICE' });
-    const vehicle = await makeOrgVehicle(before);
-    const driver = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.numberPlate }));
+    // A driver is no longer put on a vehicle while being created; live data still
+    // holds legacy pairings (vehicle.driverId) until the shuttle migration, and a
+    // vehicle edit must keep those drivers' organization in step.
+    const driver = await createDriver();
+    const vehicle = await makeOrgVehicle(before, { driverId: driver.body.data._id });
+    await Driver.updateOne({ _id: driver.body.data._id }, { $set: { organization: before._id } });
 
     const res = await request(app).put(`/api/manager/vehicles/${vehicle.vehicleId}`).set(...auth())
       .send({ organizationId: String(after._id) });
@@ -395,9 +367,9 @@ describe('POST /api/manager/drivers: the organization comes from the vehicle', (
 
   it('lets an edit through that sends back the organization the driver already has', async () => {
     const org = await Organization.create({ name: `Same ${Date.now()}`, serviceType: 'SCHOOL' });
-    const vehicle = await makeOrgVehicle(org);
-    const created = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.numberPlate }));
+    const created = await createDriver();
+    await makeOrgVehicle(org, { driverId: created.body.data._id });
+    await Driver.updateOne({ _id: created.body.data._id }, { $set: { organization: org._id } });
 
     const res = await request(app).put(`/api/manager/drivers/${created.body.data._id}`).set(...auth())
       .send({ name: 'Renamed Holder', organizationId: String(org._id) });
@@ -424,131 +396,48 @@ describe('POST /api/manager/drivers: the organization comes from the vehicle', (
 });
 
 describe('POST /api/manager/drivers: vehicle number', () => {
+  // Drivers are created on their own and assigned on the Vehicles page, so a
+  // vehicle number sent with a new driver is refused rather than acted on.
   const makeVehicle = async (overrides = {}) => Vehicle.create({
     vehicleId: `VN-${Date.now()}-${seq++}`,
     vehicleName: 'Shuttle C',
     registrationNumber: `REGC-${Date.now()}-${seq}`,
     numberPlate: `NPC-${Date.now()}-${seq}`,
     routeId: 'R-1',
-    driverId: otherManagerId, // stand-in previous driver
     managerId,
     seatCapacity: 30,
     ...overrides
   });
 
-  it('assigns a vehicle by its vehicle ID', async () => {
+  it('refuses a vehicle number, creating no driver and leaving the vehicle alone', async () => {
     const vehicle = await makeVehicle();
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.vehicleId }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.vehicleId).toBe(vehicle.vehicleId);
-    expect(String((await Vehicle.findById(vehicle._id)).driverId))
-      .toBe(res.body.data._id);
-  });
-
-  it('assigns a vehicle by its number plate, however it is cased', async () => {
-    const vehicle = await makeVehicle();
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.numberPlate.toLowerCase() }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.numberPlate).toBe(vehicle.numberPlate);
-  });
-
-  it('finds a Sri Lankan plate however the manager spaced it', async () => {
-    const vehicle = await makeVehicle({ numberPlate: 'PF-2327' });
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: 'pf- 2327' }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.vehicleId).toBe(vehicle.vehicleId);
-  });
-
-  it('finds a vehicle by ID whatever the case, since the form upper-cases it', async () => {
-    const vehicle = await makeVehicle();
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.vehicleId.toLowerCase() }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.vehicleId).toBe(vehicle.vehicleId);
-  });
-
-  it('finds a plate that carries its province', async () => {
-    const vehicle = await makeVehicle({ numberPlate: 'WP CAB-1234' });
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: 'wpcab1234' }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.data.vehicle.vehicleId).toBe(vehicle.vehicleId);
-  });
-
-  it('says so plainly when the vehicle moves off another driver', async () => {
-    const previous = await createDriver({ name: 'Previous Driver' });
-    const vehicle = await makeVehicle({ driverId: previous.body.data._id });
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: vehicle.vehicleId }));
-
-    expect(res.status).toBe(201);
-    expect(res.body.message).toMatch(/moved from Previous Driver/i);
-  });
-
-  it('rejects a vehicle ID that is not in the fleet, creating nothing', async () => {
     const before = await Driver.countDocuments({ managerId });
 
-    // Not a plate, so there is nothing to put on a new vehicle.
     const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: 'NOT-A-BUS' }));
+      .send(newDriver({ vehicleNumber: vehicle.numberPlate }));
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/no vehicle numbered/i);
+    expect(res.body.message).toMatch(/assign them from vehicles/i);
     expect(await Driver.countDocuments({ managerId })).toBe(before);
+    expect((await Vehicle.findById(vehicle._id).lean()).driverId ?? null).toBeNull();
   });
 
-  it('refuses a plate that is not in the fleet, creating nothing', async () => {
-    const drivers = await Driver.countDocuments({ managerId });
-    const vehicles = await Vehicle.countDocuments({ managerId });
-
-    // Vehicles are only added on the Vehicles page, with its approval rule.
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: 'cab-8801' }));
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/add it on the vehicles page/i);
-    expect(await Driver.countDocuments({ managerId })).toBe(drivers);
-    expect(await Vehicle.countDocuments({ managerId })).toBe(vehicles);
-    expect(await Vehicle.exists({ numberPlate: 'CAB-8801' })).toBeNull();
-  });
-
-  it('refuses a plate that belongs to another manager\'s vehicle, without saying whose', async () => {
-    await Vehicle.create({
-      vehicleId: `OTHER-${Date.now()}`,
-      vehicleName: 'Someone else',
-      numberPlate: 'CAB-8804',
-      registrationNumber: `REG-OTHER-${Date.now()}`,
-      managerId: otherManagerId
-    });
-
-    const res = await request(app).post('/api/manager/drivers').set(...auth())
-      .send(newDriver({ vehicleNumber: 'CAB-8804' }));
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/no vehicle numbered/i);
-  });
-
-  it('refuses a vehicle belonging to another manager', async () => {
+  it('refuses another manager\'s vehicle the same way, without saying whose it is', async () => {
     const vehicle = await makeVehicle({ managerId: otherManagerId });
 
     const res = await request(app).post('/api/manager/drivers').set(...auth())
       .send(newDriver({ vehicleNumber: vehicle.vehicleId }));
 
     expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/assign them from vehicles/i);
+    expect((await Vehicle.findById(vehicle._id).lean()).driverId ?? null).toBeNull();
+  });
+
+  it('still creates a driver when the vehicle number is left blank', async () => {
+    const res = await request(app).post('/api/manager/drivers').set(...auth())
+      .send(newDriver({ vehicleNumber: '  ' }));
+
+    expect(res.status).toBe(201);
   });
 });
 
