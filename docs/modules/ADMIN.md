@@ -1,98 +1,127 @@
 # ADMIN (manager / super-admin) — TrackMe Backend
 
-Manager and super-admin account management, vehicle requests, and the audit log. Every manager endpoint must scope to the caller's own resources.
+Manager and super-admin endpoints: manager accounts and organizations (super-admin), the
+manager's fleet, drivers, vehicle requests and their approval, dashboards, and the audit log.
+Shuttle assignment, enrolment approval, custom-route review and attendance have their own docs
+(§2 points to them).
 
-**Status:** `PLANNED (doc)` — the code is shipped; **this document is not yet written**.
-Do not treat its absence as "no such feature". Read the source below, then fill this file in
-from [`../guides/_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) (backend variant) as part
-of your next change here — that is the change protocol, not optional extra work.
+**Status:** `SHIPPED`
 
-## Source of truth until this doc exists
+**Consumed by:** `web-admin` only — [`DASHBOARD.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/DASHBOARD.md),
+[`ACCOUNTS.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/ACCOUNTS.md), [`BUSES.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/BUSES.md),
+[`OPERATIONS.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/OPERATIONS.md), [`SETTINGS.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/SETTINGS.md).
 
-`src/routes/managerRoutes.js`, `src/routes/superAdminRoutes.js`, `src/controllers/managerController.js`, `src/controllers/managerDriversController.js`, `src/controllers/managerEnrollmentsController.js`, `src/controllers/managerShuttlesController.js`, `src/controllers/superAdminController.js`, `src/controllers/superAdminDiagnosticsController.js`, `src/models/ManagerAuditLog.js`, `src/models/ManagerVehicleRequest.js`, `src/models/Organization.js`, `src/models/Shuttle.js`
+---
 
-> **No booking or review figures (2026-12-22).** Bookings and vehicle reviews were removed (see
-> [`BOOKINGS.md`](BOOKINGS.md), [`BUSES.md`](BUSES.md)), so these reads carry fleet counts only:
-> `GET /api/manager/dashboard` dropped `bookings` and `fleet.bookingEnabledVehicles`;
-> `GET /api/super-admin/dashboard` dropped `bookings` and `reviews`; each row of
-> `GET /api/super-admin/operations` dropped `bookings` and `reviews`;
-> `GET /api/super-admin/managers/:managerId` dropped `bookingKpis` and `reviewKpis`; and each
-> vehicle of `GET /api/super-admin/operations/:managerId` dropped `bookingMetrics` and
-> `reviewMetrics`. The web admin read none of these (its dashboards say so in code comments).
-> `src/utils/vehicleManagerRollup.js`, which rolled per-vehicle booking/review numbers up to
-> managers (issue #83), went with them; the operations read is now one `Vehicle` aggregation
-> grouped by `managerId`. Manager vehicle create/update no longer takes `bookingEnabled`.
+## 1. Purpose
 
-> **No manager invite links (2026-12-22).** The super admin sets a manager's password directly;
-> the old invite / reset-by-link flow (`POST /api/auth/account-setup/*`, `Manager.accountSetup`)
-> is gone — see [`AUTH.md`](AUTH.md). `Manager.invitedAt` stays only so a manager invited before
-> then still shows as `INVITED` on the roster; `activatedAt` is set when a manager is created.
+Two roles share one portal: a **manager** (role `admin`, `Manager` collection) runs their own
+fleet and drivers; a **super-admin** (`SuperAdmin`) creates managers and organizations, approves
+vehicle requests and sees every manager's operations. The hard rule: **every manager endpoint
+scopes to the caller's own resources** (`managerId === req.user._id`, or the manager's
+organization); another manager's resource reads as 403/404, and hiding a control in the UI is
+never the access rule.
 
-> `src/controllers/managerEnrollmentsController.js`'s passenger payload (`requestSummary`) also
-> belongs in this doc once written. It resolves who a request is for from the enrolment's
-> **`studentId`** (a `RiderProfile`), falling back to the deprecated `userId` only for rows the
-> legacy `/redeem` path wrote — resolving by `userId` alone showed `passenger: null` for every
-> request the current app makes, because `createEnrollment` writes that field as null. The
-> payload carries the rider's `name`, `riderCode`, `contactPhone`, `isManagedProfile` (true when
-> the rider is not the account holder's own row), `account` (the owning account's name/email/phone)
-> and `organizationValues` — the answers the rider gave that organization's enrolment form, which
-> is what the manager is being asked to approve. Each row also carries `organization`
-> (`{_id, name, serviceType}`, from the rider's organization profile, falling back to the driver's
-> own organization for a legacy row) and `passenger.organizationDetails` — the same answers as an
-> ordered `{key, label, value}` list, labelled through `normalizedEnrollmentConfig()` so an
-> organization that never opened the form builder still gets the catalog's "Grade" rather than the
-> storage key "grade". `organizationValues` stays as the raw map for anything reading by key. See
-> [`PROFILES.md`](PROFILES.md) §6 and `tests/integration/manager-enrollments-managed-profile.test.js`.
+## 2. API surface
 
-## Response envelope convention (superAdminController)
+`/api/manager` (`src/routes/managerRoutes.js`) — `router.use(protect, requireManager)`:
 
-Issue #61 found this controller's list endpoints returning three different shapes. Standardized
-on (this file remains a stub otherwise — see below, fill in the rest from the template):
+| Method | Path | Controller fn | Notes |
+|---|---|---|---|
+| `GET` | `/dashboard` | `managerController.getManagerDashboard` | Fleet counts, pending requests, distinct drivers. No booking figures (removed 2026-12-22). |
+| `GET` | `/vehicles` | `getManagerVehicles` | Own fleet; `dropRouteName` per vehicle. |
+| `GET` | `/vehicles/live` | `liveLocationController.getManagerFleetLive` | [`REALTIME.md`](REALTIME.md) §8. |
+| `GET` / `PUT` | `/vehicles/:vehicleId` | `getManagerVehicleById` / `updateManagerVehicle` | Takes `organizationId`, not `serviceType` (see below). |
+| `POST` | `/vehicles/:vehicleId/delete-request` | `requestVehicleDelete` | Creates a `DELETE_VEHICLE` request for the super-admin. |
+| `POST` | `/vehicle-accounts` | `createManagerVehicle` | The one way a vehicle is created; the first is immediate, later ones become a `CREATE_VEHICLE_ACCOUNT` request. |
+| `PATCH` | `/vehicle-accounts/:vehicleId/reset-password` | `resetVehicleAccountPassword` | Resets the vehicle's driver password. |
+| `GET` | `/requests` | `getMyRequests` | The manager's own vehicle requests. |
+| `GET` | `/routes` | `getManagerAssignableRoutes` | Routes the manager may assign. |
+| `GET` / `POST` | `/organizations` | `managerDriversController.getOrganizationsForManager` / `createOrganizationForManager` | |
+| `GET` / `POST` / `PUT` / `DELETE` | `/drivers`, `/drivers/:driverId` | `getManagerDrivers` / `createManagerDriver` / `updateManagerDriver` / `deleteManagerDriver` | `riders: { active, pending }` per driver. Create no longer assigns a vehicle. |
+| `GET` / `PUT` | `/drivers/:driverId/password` | `getManagerDriverPassword` / `resetManagerDriverPassword` | Read needs `DRIVER_PASSWORD_KEY` (503 without); every read audited. |
+| `GET`, `POST …/rotate`, `POST …/revert` | `/drivers/:driverId/enrollment-key` | `getDriverEnrollmentKey` / `rotate…` / `revert…` | Legacy driver key ([`ENROLLMENTS.md`](ENROLLMENTS.md)). |
+| — | `/shuttles*`, `/vehicles/:initialVehicleId/assignment` | `managerShuttlesController` | [`SHUTTLES.md`](SHUTTLES.md). |
+| — | `/enrollment-requests*`, `/organization/enrollment-schema` | `managerEnrollmentsController`, `organizationEnrollmentController` | [`ENROLLMENTS.md`](ENROLLMENTS.md). |
+| — | `/custom-routes*` | `managerCustomRoutesController` | [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md). |
+| — | `/attendance`, `/routes/:routeId/qr` | `managerAttendanceController`, `managerController.updateRouteQr` | [`QR_ATTENDANCE.md`](QR_ATTENDANCE.md). |
 
-- **List endpoints** (`getManagers`, `getOperationsOverview`, `getPendingVehicleRequests`,
-  `getAuditLogs`, `getOrganizations`) always return `{ success, count, data }`, where `count` is
-  `data.length` for the page returned — **not** the total across all pages. `getManagers` and
-  `getOperationsOverview` additionally paginate: `pagination: { page, limit, total, pages }` is
-  present only when the caller passes `page` and/or `limit` (opt-in — same convention as
-  `vehicleController.getAllRoutes`); with neither, the full unbounded list is returned and
-  `pagination` is omitted, unchanged from before this fix.
-- **Single-resource endpoints** (`getManagerById`, `getManagerVehicleDetails`) return a bare
-  `{ success, data }` — `data` is one object, not a page of a list, so there is nothing to count
-  or paginate.
+`/api/super-admin` (`src/routes/superAdminRoutes.js`) — `router.use(protect, requireSuperAdmin)`,
+all in `superAdminController` unless noted:
 
-See `tests/unit/superadmin-envelope-shape.test.js`. This is additive only (no field was removed
-or renamed), so no consuming app needed a change to keep working — verified by reading
-`TrackMe-WebAdmin/src/hooks/use-managers.js` and `use-operations.js`, which only ever read `.data`
-off these responses.
+| Method | Path | Controller fn | Notes |
+|---|---|---|---|
+| `GET` | `/dashboard` | `getSuperAdminDashboard` | Fleet-wide counts. |
+| `GET` | `/operations` | `getOperationsOverview` | One row per manager; opt-in pagination. |
+| `GET` | `/operations/:managerId` | `getManagerVehicleDetails` | One manager's vehicles. |
+| `GET` | `/vehicle-requests` | `getPendingVehicleRequests` | `?managerId=`. |
+| `PATCH` | `/vehicle-requests/:requestId/review` | `reviewVehicleRequest` | Approve / reject create and delete requests. |
+| `GET` | `/audit-logs` | `getAuditLogs` | `?managerId=`. |
+| `GET` / `POST` | `/organizations` | `getOrganizations` / `createOrganization` | |
+| `GET` / `PUT` | `/organizations/:organizationId/enrollment-schema` | `organizationEnrollmentController` | [`ENROLLMENTS.md`](ENROLLMENTS.md). |
+| `POST` / `GET` | `/managers` | `createManager` / `getManagers` | The super-admin sets the password directly (no invite links). Opt-in pagination. |
+| `GET` / `PUT` / `DELETE` | `/managers/:managerId` | `getManagerById` / `updateManager` / `deleteManager` | Delete only a deactivated manager; their vehicles are unassigned. |
+| `PATCH` | `/managers/:managerId/status` | `updateManagerStatus` | Deactivating ends the manager's sessions. |
+| `PATCH` | `/managers/:managerId/reset-password` | `resetManagerPassword` | |
+| `PATCH` | `/managers/:managerId/assign-vehicles` | `assignVehiclesToManager` | |
+| `GET` | `/custom-routes/:routeId/integrity` | `superAdminDiagnosticsController.getCustomRouteIntegrity` | [`CUSTOM_ROUTES.md`](CUSTOM_ROUTES.md). |
+| `GET` | `/google-usage` | `superAdminDiagnosticsController.getGoogleUsage` | [`ETA_TRANSIT.md`](ETA_TRANSIT.md). |
 
-> **The enrolled roster** (same controller) also belongs here once written. `status` on
-> `GET /api/manager/enrollment-requests` has always accepted `PENDING|ACTIVE|REJECTED`, but only
-> `PENDING` was ever asked for, which left managers unable to see who actually rides with their
-> drivers: a rider redeeming a **non-private** driver's key is written straight to `ACTIVE`
-> (`enrollmentController`: `status = requiredApproval ? 'PENDING' : 'ACTIVE'`) and so never
-> reaches the queue at all. Three pieces close that:
-> - an optional **`driverId`** query narrows the list to one driver. It is filtered against the
->   drivers this manager owns, and an id outside that set returns **404**, not 403, so the endpoint
->   cannot be used to probe for another manager's driver ids. Compared as strings, so a malformed
->   id takes the same 404 instead of raising a cast error.
-> - **`GET /api/manager/drivers`** carries `riders: { active, pending }` per driver
->   (`managerDriversController`), from a single `DriverEnrollment.aggregate` for the whole page
->   rather than a count per row.
-> - **`DELETE /api/manager/enrollment-requests/:id`** removes an enrolled rider. Ownership is
->   checked through `findOwnedEnrollment` (the driver, never the denormalised `managerId`).
->   **`ACTIVE` only**: a `PENDING` row 409s, because declining it keeps the `decidedBy`/`decidedAt`
->   trail that deleting would throw away. It emits the same `vehicle:access-revoked` a rider's own
->   leave does (see [`REALTIME.md`](REALTIME.md)) so a live map open on that vehicle is dropped at
->   once, and writes the rider a `ROUTE_ACCESS_REVOKED` notification best-effort. Removal and
->   `enrollmentController.leaveEnrollment` are now the two ways a rider comes off `ACTIVE`.
->
-> See `tests/integration/manager-enrollment-roster.test.js`.
+Every path validates ids with `validateManagerId` / `validateVehicleRequestId` /
+`validateManagerIdQuery` (`middleware/validators.js`) where it takes one.
 
-> **Approving a vehicle removal ends the driver's session** (web-admin #143). The approval switches
-> the driver off with `findByIdAndUpdate`, which skips the account schema's `pre('save')` hook, so
-> the same update clears `refreshToken`. Any other query-style write that deactivates an account or
-> changes its password must do the same ([`AUTH.md`](AUTH.md)). See
-> `tests/integration/session-lifetime.test.js`.
+## 3. Key files (one job each)
+
+| File | Responsibility |
+|---|---|
+| `src/routes/managerRoutes.js`, `src/routes/superAdminRoutes.js` | Route tables; one `router.use` guard each. |
+| `src/controllers/managerController.js` | Dashboard, fleet, vehicle create/update/delete request, route QR flag. |
+| `src/controllers/managerDriversController.js` | Organizations, drivers, driver password and key. |
+| `src/controllers/superAdminController.js` | Managers, organizations, operations, vehicle requests, audit log. |
+| `src/controllers/superAdminDiagnosticsController.js` | Google usage, custom-route integrity. |
+| `src/models/Manager.js`, `SuperAdmin.js` | Role profiles (shared account fields, `identityId`). |
+| `src/models/ManagerVehicleRequest.js` | `CREATE_VEHICLE_ACCOUNT` / `DELETE_VEHICLE` requests. |
+| `src/models/ManagerAuditLog.js`, `src/utils/managerAudit.js` | Audit trail. |
+| `src/models/Organization.js`, `src/utils/organizations.js` | Organizations and their public shape. |
+| `src/utils/vehicleOrganization.js` | Vehicle owns the organization (below). |
+| `src/utils/recoverablePassword.js` | Encrypted driver password copy. |
+| `src/utils/idValidation.js` | `allRequestedIdsFound` — duplicate-tolerant check that every requested id exists (vehicle assignment). |
+
+## 4. Data model
+
+| Model | Key fields | Indexes / invariants |
+|---|---|---|
+| `Manager` | shared account fields (`identityId`, `isActive`, …), `phoneNumber`, `province`, `serviceType`, `organization`, `invitedAt`, `activatedAt` | identity rules in [`AUTH.md`](AUTH.md) |
+| `ManagerVehicleRequest` | `managerId`, `type` (`CREATE_VEHICLE_ACCOUNT`/`DELETE_VEHICLE`), `status` (`PENDING`/`APPROVED`/`REJECTED`), `vehicleId`, `reason`, `payload` (`driver: null` on new requests), `decisionBy`, `decisionNote`, `decidedAt` | `{managerId, status, createdAt}`; a second pending create is caught by plate in the controller |
+| `ManagerAuditLog` | `managerId`, `actorId`, `actorRole`, `action`, `entityType`, `entityId`, `metadata` | append-only |
+| `Organization` | `name`, `serviceType` (its category), `isActive`, `isDeleted`, `createdBy`, `enrollmentConfig` (`schemaVersion`, `fields[]`) | see `src/models/Organization.js` |
+
+## 5. Request flow
+
+```mermaid
+flowchart TD
+  A[web-admin manager] --> B[protect + requireManager] --> C[query scoped to req.user._id] --> D[(Mongo)]
+  E[later vehicle] --> F[(ManagerVehicleRequest PENDING)] --> G[super-admin review] --> D
+```
+
+## 6. Authorization & security rules
+
+- `requireManager` admits only role `admin`; `requireSuperAdmin` only `super-admin`. Neither
+  admits the other.
+- Ownership is checked on every manager read and write; a foreign id is 403/404 and is covered
+  by integration tests (`authz-ownership`, `manager-vehicle-scoping`, `assign-vehicles-scope`).
+- Deactivating an account or changing its password with a query-style update must clear
+  `refreshToken` in the same update ([`AUTH.md`](AUTH.md)).
+
+## 7. Side effects
+
+| Effect | Trigger | Detail |
+|---|---|---|
+| Audit log | vehicle, driver, route, request and status changes | `ManagerAuditLog` |
+| Socket | enrolment removal, shuttle changes | see [`ENROLLMENTS.md`](ENROLLMENTS.md), [`SHUTTLES.md`](SHUTTLES.md) |
+| Session end | vehicle-removal approval, manager deactivation | driver's / manager's `refreshToken` cleared |
+
+## 8. Not visible in the API surface
 
 > **The vehicle owns the organization; one way to create vehicles and drivers** (2026-12-11).
 > `src/utils/vehicleOrganization.js` holds the rule:
@@ -121,7 +150,7 @@ off these responses.
 >   Mongo `_id`; body `{ vehicleId, driverId, expectedVersions, enrollmentMode }`), which creates
 >   the vehicle's shuttle and key on the first pairing. **`POST /api/manager/shuttles`** is retired
 >   (404). Both pairing routes answer 503 in production unless `SHUTTLE_ASSIGNMENTS_ENABLED=true`;
->   see `docs/SHUTTLE_ROLLOUT.md` for the migration that comes first. **`PUT /api/manager/drivers/:driverId`** refuses a different
+>   see [`../processes/SHUTTLE_ROLLOUT.md`](../processes/SHUTTLE_ROLLOUT.md) for the migration that comes first ([`SHUTTLES.md`](SHUTTLES.md)). **`PUT /api/manager/drivers/:driverId`** refuses a different
 >   organization (400) and lets the same one through, for older edit forms.
 > - **`PATCH /api/super-admin/vehicle-requests/:id/review`**, CREATE_VEHICLE_ACCOUNT: a request with
 >   no driver creates the vehicle alone (before this, approval tried to provision a driver from an
@@ -133,15 +162,109 @@ off these responses.
 > write, `:sandbox` for the sandbox) fixes service types and drivers' copies and only lists what a
 > person must decide. See `scripts/reconcile-vehicle-organizations.js`.
 
-## What this doc must cover
+> **Approving a vehicle removal ends the driver's session** (web-admin #143). The approval switches
+> the driver off with `findByIdAndUpdate`, which skips the account schema's `pre('save')` hook, so
+> the same update clears `refreshToken`. Any other query-style write that deactivates an account or
+> changes its password must do the same ([`AUTH.md`](AUTH.md)). See
+> `tests/integration/session-lifetime.test.js`.
 
-Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·
-Key files · Data model (indexes + invariants) · Request flow · **Authorization & security rules**
-· Side effects (socket/push/external) · **Not visible in the API surface** · Gotchas ·
-Tests · Change protocol.
+> `src/controllers/managerEnrollmentsController.js`'s passenger payload (`requestSummary`) (the approval queue row). It resolves who a request is for from the enrolment's
+> **`studentId`** (a `RiderProfile`), falling back to the deprecated `userId` only for rows the
+> legacy `/redeem` path wrote — resolving by `userId` alone showed `passenger: null` for every
+> request the current app makes, because `createEnrollment` writes that field as null. The
+> payload carries the rider's `name`, `riderCode`, `contactPhone`, `isManagedProfile` (true when
+> the rider is not the account holder's own row), `account` (the owning account's name/email/phone)
+> and `organizationValues` — the answers the rider gave that organization's enrolment form, which
+> is what the manager is being asked to approve. Each row also carries `organization`
+> (`{_id, name, serviceType}`, from the rider's organization profile, falling back to the driver's
+> own organization for a legacy row) and `passenger.organizationDetails` — the same answers as an
+> ordered `{key, label, value}` list, labelled through `normalizedEnrollmentConfig()` so an
+> organization that never opened the form builder still gets the catalog's "Grade" rather than the
+> storage key "grade". `organizationValues` stays as the raw map for anything reading by key. See
+> [`PROFILES.md`](PROFILES.md) §6 and `tests/integration/manager-enrollments-managed-profile.test.js`.
 
-Pay particular attention to:
-- the **auth middleware** guarding each endpoint (`src/middleware/auth.js`), and ownership
-  scoping beyond the role check;
-- which **client apps consume it**, so a contract change updates their module docs too;
-- any invariant enforced by a **Mongoose index** rather than controller code.
+> **The enrolled roster** (same controller). `status` on
+> `GET /api/manager/enrollment-requests` has always accepted `PENDING|ACTIVE|REJECTED`, but only
+> `PENDING` was ever asked for, which left managers unable to see who actually rides with their
+> drivers: a rider redeeming a **non-private** driver's key is written straight to `ACTIVE`
+> (`enrollmentController`: `status = requiredApproval ? 'PENDING' : 'ACTIVE'`) and so never
+> reaches the queue at all. Three pieces close that:
+> - an optional **`driverId`** query narrows the list to one driver. It is filtered against the
+>   drivers this manager owns, and an id outside that set returns **404**, not 403, so the endpoint
+>   cannot be used to probe for another manager's driver ids. Compared as strings, so a malformed
+>   id takes the same 404 instead of raising a cast error.
+> - **`GET /api/manager/drivers`** carries `riders: { active, pending }` per driver
+>   (`managerDriversController`), from a single `DriverEnrollment.aggregate` for the whole page
+>   rather than a count per row.
+> - **`DELETE /api/manager/enrollment-requests/:id`** removes an enrolled rider. Ownership is
+>   checked through `findOwnedEnrollment` (the driver, never the denormalised `managerId`).
+>   **`ACTIVE` only**: a `PENDING` row 409s, because declining it keeps the `decidedBy`/`decidedAt`
+>   trail that deleting would throw away. It emits the same `vehicle:access-revoked` a rider's own
+>   leave does (see [`REALTIME.md`](REALTIME.md)) so a live map open on that vehicle is dropped at
+>   once, and writes the rider a `ROUTE_ACCESS_REVOKED` notification best-effort. Removal and
+>   `enrollmentController.leaveEnrollment` are now the two ways a rider comes off `ACTIVE`.
+>
+> See `tests/integration/manager-enrollment-roster.test.js`.
+
+### Response envelope convention (superAdminController)
+
+Issue #61 found this controller's list endpoints returning three different shapes. Standardized
+on:
+
+- **List endpoints** (`getManagers`, `getOperationsOverview`, `getPendingVehicleRequests`,
+  `getAuditLogs`, `getOrganizations`) always return `{ success, count, data }`, where `count` is
+  `data.length` for the page returned — **not** the total across all pages. `getManagers` and
+  `getOperationsOverview` additionally paginate: `pagination: { page, limit, total, pages }` is
+  present only when the caller passes `page` and/or `limit` (opt-in — same convention as
+  `vehicleController.getAllRoutes`); with neither, the full unbounded list is returned and
+  `pagination` is omitted, unchanged from before this fix.
+- **Single-resource endpoints** (`getManagerById`, `getManagerVehicleDetails`) return a bare
+  `{ success, data }` — `data` is one object, not a page of a list, so there is nothing to count
+  or paginate.
+
+See `tests/unit/superadmin-envelope-shape.test.js`. This is additive only (no field was removed
+or renamed), so no consuming app needed a change to keep working — verified by reading
+`TrackMe-WebAdmin/src/hooks/use-managers.js` and `use-operations.js`, which only ever read `.data`
+off these responses.
+
+### Removed
+
+- **Booking and review figures (2026-12-22).** Seat bookings (`/api/bookings`, the `Booking`
+  model, `Vehicle.bookingEnabled`) and vehicle reviews were removed because no app used them, so
+  the dashboards carry fleet counts only: `GET /api/manager/dashboard` dropped `bookings` and
+  `fleet.bookingEnabledVehicles`; `GET /api/super-admin/dashboard` dropped `bookings` and
+  `reviews`; each row of `GET /api/super-admin/operations` dropped `bookings` and `reviews`;
+  `GET /api/super-admin/managers/:managerId` dropped `bookingKpis` and `reviewKpis`; each vehicle
+  of `GET /api/super-admin/operations/:managerId` dropped `bookingMetrics` and `reviewMetrics`.
+  `src/utils/vehicleManagerRollup.js` went with them. Old rows may remain in the `bookings`
+  collection; rider account deletion still removes a deleted rider's rows.
+- **Manager invite links (2026-12-22).** `POST /api/auth/account-setup/*` and
+  `Manager.accountSetup` are gone; `invitedAt` stays only so an older invite still shows `INVITED`.
+- **Private routes (2026-08-04).** Room keys / PINs, hidden routes, join requests and route
+  membership were removed; riders reach a private service through an enrollment key
+  ([`ENROLLMENTS.md`](ENROLLMENTS.md)).
+
+## 9. Known gotchas / regressions
+
+- Nothing sets `Manager.activatedAt` on an existing manager any more, so a manager invited before
+  invite links were removed keeps reading `INVITED` until it is set by hand.
+- List envelopes: `count` is the page length, not the total (see §8).
+
+## 10. Tests covering this module
+
+| Layer | File | What it locks |
+|---|---|---|
+| Unit | `tests/unit/superadmin-envelope-shape.test.js` | list / single envelopes |
+| Smoke | `tests/manager-workflow.smoke.test.js` | handlers exported, routes load |
+| Integration | `tests/integration/manager-*.test.js` | dashboard, drivers, driver password, vehicles, scoping, organizations, provisioning, deletion, audit |
+| Integration | `tests/integration/superadmin-*.test.js`, `super-admin-diagnostics.test.js` | reads, id validation, pagination, diagnostics |
+| Integration | `tests/integration/review-vehicle-request-*.test.js`, `vehicle-create-approval.test.js` | request approval branches, concurrency, whitelist |
+| Integration | `tests/integration/assign-vehicles-scope.test.js`, `reset-vehicle-account-password.test.js`, `authz-ownership.test.js` | scoping and cross-owner refusals |
+
+Rows live in [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) ("Manager and Super Admin").
+
+## 11. Change protocol
+
+Follow [`../processes/ADDING_A_FEATURE.md`](../processes/ADDING_A_FEATURE.md). Every new manager
+endpoint ships with its wrong-owner test; every response the web admin reads is a contract with
+its module docs above.

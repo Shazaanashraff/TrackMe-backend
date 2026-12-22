@@ -4,7 +4,7 @@
 seed/reset. (The original Developer Mode design plan lived at the old monorepo root and is not part
 of this repo; this doc is now the source of truth for the backend side.)
 
-**Consumed by:** web-admin's Developer page — [`web-admin/docs/modules/DEVELOPER_MODE.md`](../../../web-admin/docs/modules/DEVELOPER_MODE.md).
+**Consumed by:** web-admin's Developer page — [`web-admin/docs/modules/DEVELOPER_MODE.md`](https://github.com/Shazaanashraff/TrackMe-WebAdmin/blob/main/docs/modules/DEVELOPER_MODE.md).
 
 ---
 
@@ -95,7 +95,7 @@ deliberately exercising that path).
 
 - **Schema and CRUD changes must work in sandbox.** A new model, field, or endpoint ships with
   its `scripts/seed-sandbox.js` fixture updated in the same change. Any migration must be runnable
-  against the sandbox database. (Also recorded in `../QA_UPDATE_TRIGGERS.md` and `../../CLAUDE.md`.)
+  against the sandbox database. (Also recorded in [`../processes/DOCS_RULES.md`](../processes/DOCS_RULES.md) and [`../../CLAUDE.md`](../../CLAUDE.md).)
 - If `.env.sandbox`'s `JWT_SECRET` ever drifts from dev's, a dev-issued token will fail on
   sandbox with a plain 401 — there is no more specific error surfaced for this case.
 

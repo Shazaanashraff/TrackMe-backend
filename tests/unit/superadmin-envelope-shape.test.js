@@ -2,7 +2,7 @@
 // different response envelope shapes ({success,count,data}, {success,data,
 // pagination}, bare {success,data}). This exercises the controller functions
 // directly against mocked Mongoose models (no DB available in this
-// environment — see docs/guides/ADDING_A_TEST.md's integration-test
+// environment — see docs/testing/ADDING_A_TEST.md's integration-test
 // preference for response-shape changes; this is a substitute, not a
 // replacement, for that coverage) to lock in the standardized shape:
 //   - list endpoints always include `count` (the length of the returned page)

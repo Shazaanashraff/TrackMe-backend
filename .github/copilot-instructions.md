@@ -16,7 +16,8 @@ Only read files directly when claude-mem has no relevant context, or to verify a
 
 ## Project
 
-Express + Mongoose + Socket.IO backend for the bus-tracking system.
+Express + Mongoose + Socket.IO backend for the bus-tracking system. Start at `CLAUDE.md` and
+`docs/README.md` (the documentation map).
 
 ---
 
@@ -29,5 +30,7 @@ Express + Mongoose + Socket.IO backend for the bus-tracking system.
 ## Testing policy (no untested code)
 - Any feature or behavior change must add unit tests for new or changed helpers and utilities.
 - Any CRUD or websocket change must add or update integration tests.
-- Add a new row in docs/TESTING_GUIDE.md for every changed behavior.
+- Add a new row in docs/testing/TESTING_GUIDE.md for every changed behavior.
+- Update the module doc in docs/modules/ for every module you touch, and append a docs/CHANGES.md
+  entry (full list: docs/processes/DOCS_RULES.md).
 - Keep `npm test` (smoke) and `npm run test:integration` (jest: unit + integration) green before marking work done.

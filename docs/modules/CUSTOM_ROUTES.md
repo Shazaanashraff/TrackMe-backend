@@ -264,7 +264,7 @@ Any change to this module must:
 1. Run `npx jest tests/unit tests/integration/custom-routes.test.js` green as a baseline.
 2. Implement **route → middleware → controller → model**; keep geometry/ranking in the pure utils.
 3. Add/adjust tests for every changed behaviour, **including the authz and visibility failure cases**.
-4. Update **this doc**, the [`TESTING_GUIDE.md`](../TESTING_GUIDE.md) rows, and append a [`CHANGES.md`](../CHANGES.md) entry.
+4. Update **this doc**, the [`TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) rows, and append a [`CHANGES.md`](../CHANGES.md) entry.
 5. **A contract change updates the consuming app docs too** (driver-app `ROUTE_MANAGEMENT.md`, web-admin
    `CUSTOM_ROUTES.md`, user-app `LIVE_MAP.md`).
 6. A schema/endpoint change updates `scripts/seed-sandbox.js` in the same change.

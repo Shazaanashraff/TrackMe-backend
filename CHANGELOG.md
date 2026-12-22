@@ -1,7 +1,7 @@
 # Changelog — backend
 
 Release-facing history, rolled up from [`docs/CHANGES.md`](docs/CHANGES.md) at release time —
-see [`docs/guides/RELEASING.md`](docs/guides/RELEASING.md).
+see [`docs/processes/RELEASING.md`](docs/processes/RELEASING.md).
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Because three clients consume
 this API and old mobile builds stay in the field, **breaking contract changes get their own

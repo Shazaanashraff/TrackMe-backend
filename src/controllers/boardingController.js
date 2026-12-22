@@ -241,7 +241,7 @@ exports.getBoardingRoster = async (req, res, next) => {
 
     // Enrollment used to be route-scoped (RouteMembership); it is now driver-scoped —
     // a passenger enrols with a specific driver by redeeming their enrollment key. See
-    // DriverEnrollment / docs/modules/DRIVER.md.
+    // DriverEnrollment / docs/modules/ENROLLMENTS.md.
     const shuttle = await Shuttle.findOne({ currentVehicleId: vehicle._id, currentDriverId: req.user._id, status: 'ACTIVE' });
     const enrollments = await DriverEnrollment.find({
       ...(shuttle ? { shuttleId: shuttle._id } : { driverId: req.user._id, shuttleId: null }),

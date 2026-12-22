@@ -1,11 +1,11 @@
 # Adding a test — backend
 
 Which layer to write, how to run it, and where to register it. Authoritative coverage plans:
-[`../TEST_PLAN_UNIT.md`](../TEST_PLAN_UNIT.md),
-[`../TEST_PLAN_INTEGRATION.md`](../TEST_PLAN_INTEGRATION.md),
-[`../TEST_PLAN_E2E.md`](../TEST_PLAN_E2E.md), traceability in
-[`../TESTING_GUIDE.md`](../TESTING_GUIDE.md), triggers in
-[`../QA_UPDATE_TRIGGERS.md`](../QA_UPDATE_TRIGGERS.md).
+[`TEST_PLAN_UNIT.md`](TEST_PLAN_UNIT.md),
+[`TEST_PLAN_INTEGRATION.md`](TEST_PLAN_INTEGRATION.md),
+[`TEST_PLAN_E2E.md`](TEST_PLAN_E2E.md), traceability in
+[`TESTING_GUIDE.md`](TESTING_GUIDE.md), every test location, its command and the update triggers in
+[`README.md`](README.md).
 
 **Policy:** no untested code. For this service that specifically includes **authorization failure
 cases** — a passing happy path proves nothing about who else could have called it.
@@ -27,7 +27,9 @@ npm test                  # node --test smoke suite (tests/manager-workflow.smok
 npm run test:integration  # jest — testMatch: tests/unit/**/*.test.js + tests/integration/**/*.test.js
 ```
 
-A test file anywhere else under `tests/` is **not** picked up by jest. Integration suites need a
+A test file anywhere else under `tests/` is **not** picked up by jest — two such `node --test`
+files exist today and are run by hand (see [`README.md`](README.md)). Put new tests under
+`tests/unit/` or `tests/integration/`. Integration suites need a
 Mongo at `MONGODB_TEST_URI` (default `trackme_test` on localhost). No local Mongo? Start a
 throwaway in-memory one:
 
@@ -48,7 +50,7 @@ down your own fixtures. Shared helpers live in `tests/integration/db.js` and
 ## Integration test recipe
 
 1. Seed only what the case needs, via `tests/integration/factories.js` (`createManager`,
-   `createRider`, `createDriver`, …).
+   `createRider`, `createDriver`, `createSuperAdmin`, …).
 2. Hit the real route through the Express app (guards included — do **not** bypass `protect`).
 3. Assert **status code first**, then body shape, then persisted state.
 4. Add the negative cases in the same file: wrong role, right role + wrong owner, missing token,
@@ -69,6 +71,6 @@ enforced independently of REST — test it independently too.
 
 ## Register it (don't skip)
 
-1. Add the row in [`../TESTING_GUIDE.md`](../TESTING_GUIDE.md): behaviour ↔ file ↔ layer ↔ trigger.
+1. Add the row in [`TESTING_GUIDE.md`](TESTING_GUIDE.md): behaviour ↔ file ↔ layer ↔ trigger.
 2. Add new coverage areas to the matching `TEST_PLAN_*` doc.
 3. Keep both suites green before marking work done.

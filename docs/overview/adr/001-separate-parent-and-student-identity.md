@@ -1,7 +1,9 @@
 # ADR 001: Separate parent authentication from student rider identity
 
 Date: 2026-08-13  
-Status: superseded by repository ADR 002 (neutral rider identity)
+Status: superseded by ADR 002 (neutral rider identity). ADR 002 was never written down in this
+repo; its outcome is the rider-neutral `RiderProfile` described in
+[`../parent-student-profiles.md`](../parent-student-profiles.md) and [`../../modules/PROFILES.md`](../../modules/PROFILES.md).
 
 ## Context
 

@@ -1,8 +1,13 @@
-# Rider–driver communications
+# COMMUNICATIONS (rider–driver) — TrackMe Backend
 
-## Status
+**Status:** `SHIPPED` — implemented additively in September 2026.
 
-Implemented additively in September 2026. This module owns private rider–driver conversations, dated absences, driver announcements, delivery progress, socket events, and communication push jobs.
+**Consumed by:** `driver-app` (Riders tab — [`COMMUNICATIONS.md`](https://github.com/Shazaanashraff/TrackMe-DriverApp/blob/main/docs/modules/COMMUNICATIONS.md)), `user-app` (driver
+acknowledgment / broadcast pop-ups — [`COMMUNICATIONS.md`](https://github.com/Shazaanashraff/TrackMe-UserApp/blob/main/docs/modules/COMMUNICATIONS.md)).
+
+## Purpose
+
+This module owns private rider–driver conversations, dated absences, driver announcements, delivery progress, socket events, and communication push jobs.
 
 ## Identity and authorization
 
@@ -26,6 +31,18 @@ The all-absences retire sweep runs at most once a minute, not on every pass: end
 Push has its own loop and busy flag (`startDispatcher`), so a slow Expo call never holds up socket delivery. Request paths read each document once and send independent reads together: an absence report went from about 11 sequential round trips to about 6.
 
 Push acceptance is delivery transport state only. Reads update conversation cursors; absence acknowledgment updates `acknowledgedRevision` only through the explicit acknowledge endpoint. A driver acknowledges a fresh absence (ABSENT) the same way as a cancellation (CANCELLED): `GET /api/driver/absences` lists both in `changes` while `acknowledgedRevision < revision`. The ACKNOWLEDGED system message names what was seen: "Driver acknowledged that {rider} will be absent on {date}." or "Driver acknowledged that {rider} is coming on {date}." (`transitionText`, `services/communications.js`); it reaches the rider's account as a `COMMUNICATION` notification, a push and the `communication:event` socket payload. Invalid Expo tokens are removed after ticket or receipt errors.
+
+## Key files
+
+| File | Responsibility |
+|---|---|
+| `src/routes/communicationRoutes.js` | Three routers: `/api/conversations`, `/api/absences`, and the driver router mounted on `/api/driver` (`protect, requireDriver`). |
+| `src/controllers/communicationController.js` | Every endpoint below. |
+| `src/services/communications.js` | Writes, dispatcher passes (`kickDispatcher`, `fanOut`, `deliverMessages`), `retireAbsences`, `transitionText`. |
+| `src/services/communicationPush.js` | The push loop for `CommunicationPushDelivery` jobs. |
+| `src/utils/communicationTemplates.js` | Preset ids, parameters and canonical wording. |
+| `src/models/Communication.js` | Conversation, Message, Absence, Announcement, CommunicationPushDelivery. |
+| `src/utils/riders.js` | `effectiveContactPhone` for the rider detail read. |
 
 ## API
 
@@ -69,3 +86,19 @@ Audience endpoints represent current ACTIVE enrollments. Clients may preserve a 
 ## Operations
 
 Monitor `CommunicationPushDelivery` records in `failed` state and Announcement recipients in `failed`. The dispatcher runs on every kick and every three seconds; the push loop runs every three seconds and after each pass, with leases and exponential retry. Expo credentials and receipts must be configured in production; `DeviceNotRegistered` tokens are pruned.
+
+## Tests covering this module
+
+| Layer | File | What it locks |
+|---|---|---|
+| Integration + socket | `tests/integration/communications.test.js` | rider isolation, absences, announcements, the driver rider directory |
+| Integration + socket | `tests/integration/communications-delivery.test.js` | immediate delivery (kick), batched passes |
+| Integration | `tests/integration/account-actions.test.js` | `driverOnly` system messages on account deletion |
+
+Rows live in [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md).
+
+## Change protocol
+
+Follow [`../processes/ADDING_A_FEATURE.md`](../processes/ADDING_A_FEATURE.md). Socket payloads and
+preset ids are read by both apps; update their COMMUNICATIONS docs and
+[`REALTIME.md`](REALTIME.md) with any change.

@@ -19,11 +19,12 @@ too.
 
 | Method | Path | Auth | Controller |
 |---|---|---|---|
-| POST | `/api/qr/issue` | `protect` (any account) | `qrController.issueQr` |
-| POST | `/api/qr/rotate` | `protect` (self) | `qrController.rotateQr` |
+| POST | `/api/qr/issue` | `protect, requireUser` | `qrController.issueQr` |
+| POST | `/api/qr/rotate` | `protect, requireUser` (self) | `qrController.rotateQr` |
 | POST | `/api/driver/boarding/scan` | `protect, requireDriver` | `boardingController.scanBoarding` |
 | GET | `/api/driver/boarding/roster` | `protect, requireDriver` | `boardingController.getBoardingRoster` |
-| GET | `/api/attendance/student/:studentId` | `protect` (self or managing admin) | `attendanceController.getStudentAttendance` |
+| GET | `/api/attendance/rider/:riderId` | `protect` (self or managing admin) | `attendanceController.getRiderAttendance` |
+| GET | `/api/attendance/student/:studentId` | `protect` | `attendanceController.getStudentAttendance` — same read, alias for older app builds |
 | GET | `/api/manager/attendance` | `protect, requireManager` | `managerAttendanceController.getManagerAttendance` |
 | PATCH | `/api/manager/routes/:routeId/qr` | `protect, requireManager` (owner) | `managerController.updateRouteQr` |
 
@@ -84,7 +85,8 @@ Returns the roster of the driver's currently-assigned vehicle for the trip:
 - `src/routes/{qrRoutes,driverBoardingRoutes,attendanceRoutes}.js`.
 - `src/models/BoardingEvent.js`, `src/models/DriverEnrollment.js` (enrollment source),
   `src/models/Route.js` (`qrEnabled`), `src/models/RiderProfile.js` / `src/models/User.js` (`qrTokenVersion`).
-- `src/utils/qrToken.js` (sign/verify), `src/utils/pushHelper.js` (boarding push).
+- `src/utils/qrToken.js` (sign/verify), `src/utils/pushHelper.js` (boarding push),
+  `src/utils/dateRange.js` (the attendance reads' `from`/`to`: explicit offset required, malformed ⇒ 400).
 
 ## Data model (BoardingEvent)
 
@@ -129,7 +131,7 @@ same-type resend within that window.
   shared identity, plus the null-equality regression case (see [`PROFILES.md`](PROFILES.md)).
 - `tests/integration/ws/household-socket.test.js` — the `student:<id>` auto-join extended to
   every profile in a connection's household.
-- Traceability rows in [`../TESTING_GUIDE.md`](../TESTING_GUIDE.md) §QR Attendance and
+- Traceability rows in [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) §QR Attendance and
   §Rider Profiles.
 
 ## Change protocol

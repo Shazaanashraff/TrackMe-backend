@@ -6,7 +6,7 @@ Stored notification records, unread counts, device-token registration, and Expo 
 them pushes.** See §1.
 
 **Consumed by:** `user-app`
-([`NOTIFICATIONS.md`](../../../user-app/docs/modules/NOTIFICATIONS.md)), `driver-app`.
+([`NOTIFICATIONS.md`](https://github.com/Shazaanashraff/TrackMe-UserApp/blob/main/docs/modules/NOTIFICATIONS.md)), `driver-app`.
 
 > Mined from the retired umbrella doc `docs/project/NOTIFICATIONS_DOCUMENTATION.md` and
 > **re-verified against `src/`**. That doc was badly stale — it described three notification types
@@ -41,6 +41,7 @@ All under `/api/notifications` (`src/routes/notificationRoutes.js`), all authent
 | `GET` | `/count/unread` | `getUnreadCount` | Drives the bell badge. **Note the path shape** — not `/unread-count`. |
 | `GET` | `/:notificationId` | `getNotificationById` | Single record. Not used by user-app today. |
 | `POST` | `/device-token` | `registerDeviceToken` | Registers an Expo push token onto the account. |
+| `DELETE` | `/device-token` | `removeDeviceToken` | Body `{ token }` (400 without it); removes that push token, e.g. on sign-out. |
 | `PUT` | `/:notificationId/read` | `markAsRead` | **PUT**, not PATCH. |
 | `PUT` | `/read-all` | `markAllAsRead` | **PUT**, not PATCH. |
 | `DELETE` | `/:notificationId` | `deleteNotification` | |
@@ -183,7 +184,7 @@ flowchart TD
 
 ## 11. Change protocol
 
-See [`_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) §11. Adding a **push** type requires a
+See [`../processes/templates/MODULE_TEMPLATE.md`](../processes/templates/MODULE_TEMPLATE.md) §11. Adding a **push** type requires a
 matching case in user-app's `getNavigationTarget` **and** a test, in the same change.
 
 ## Stop arrival alert (`VEHICLE_ARRIVAL`, 2026-11-04)

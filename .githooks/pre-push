@@ -5,7 +5,7 @@
 #   git config core.hooksPath .githooks
 #
 # Warns when code changed without the matching docs/CHANGES.md, module doc, or
-# TESTING_GUIDE row. Warning only — add --strict below to block pushes instead.
+# docs/testing/TESTING_GUIDE.md row (rules: docs/processes/DOCS_RULES.md). Warning only — add --strict below to block pushes instead.
 # Skip a single push with:  SKIP_DOCS_CHECK=1 git push
 
 if [ -n "$SKIP_DOCS_CHECK" ]; then

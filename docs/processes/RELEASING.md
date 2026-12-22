@@ -10,7 +10,8 @@ The backend does **not** ship a versioned artifact the way the mobile apps do. I
 
 Deploy config lives in [`render.yaml`](../../render.yaml): service `bus-tracking-backend`,
 health check `GET /health` every 30 s (timeout 15 s, sized for cold-start DB connect).
-Environment/setup: [`SETUP.md`](../../SETUP.md).
+Environment/setup: [`SETUP.md`](SETUP.md). Branching, PR checks and who merges:
+[`BRANCHING_AND_PRS.md`](BRANCHING_AND_PRS.md).
 
 ---
 
@@ -22,12 +23,12 @@ npm run test:integration  # jest (serial, maxWorkers:1, shared Mongo)
 ```
 - [ ] Both green.
 - [ ] [`CHANGES.md`](../CHANGES.md) has entries since the last tag.
-- [ ] Every touched module's [`modules/*.md`](../modules/) doc + [`TESTING_GUIDE.md`](../TESTING_GUIDE.md) updated.
+- [ ] Every touched module's [module doc](../modules/) + [`TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md) updated.
 - [ ] **Any changed contract is reflected in the consuming app's module doc** (user-app /
       driver-app / web-admin). A backend release can break three clients at once — this is the
       gate that catches it.
 - [ ] New/changed env vars are set in the Render dashboard **before** the deploy, and recorded in
-      `SETUP.md`. `render.yaml` intentionally holds no secrets.
+      [`SETUP.md`](SETUP.md). `render.yaml` intentionally holds no secrets.
 - [ ] Any required migration is written, tested, and has a rollback note.
 
 ## Step-by-step

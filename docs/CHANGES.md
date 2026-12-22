@@ -9,19 +9,35 @@ when source under `src/` changed. One entry per session/PR is enough.
 ```md
 ## YYYY-MM-DD — <short title>
 - **Branch:** <branch>
-- **Modules touched:** <e.g. private-routes, auth — link docs/modules/*>
+- **Modules touched:** <e.g. enrollments, auth — link docs/modules/*>
 - **What changed:** <1–4 bullets, plain English>
 - **Why:** <the reason / ticket / todo id>
 - **Contract impact:** <none | which endpoint/socket payload changed + which client docs updated>
 - **Tests:** <added/updated files, incl. the authz cases — or "none — docs only">
-- **Docs updated:** <docs/modules/*.md, TESTING_GUIDE row, consuming app docs — or "n/a">
+- **Docs updated:** <docs/modules/*.md, testing/TESTING_GUIDE row, processes/ docs, docs/README.md map, consuming app docs — or "n/a">
 - **Migration:** <script + whether it must run before deploy — or "none">
 - **Follow-ups / known issues:** <or "none">
 ```
 
-Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASING.md`](guides/RELEASING.md).
+Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`processes/RELEASING.md`](processes/RELEASING.md).
 
 ---
+
+## 2026-12-22 — Docs restructured into overview / modules / processes / testing / history
+- **Branch:** claude/project-thread-2yu7g9
+- **Modules touched:** docs only — every [module doc](modules/); new [ENROLLMENTS](modules/ENROLLMENTS.md) and [SHUTTLES](modules/SHUTTLES.md)
+- **What changed:**
+  - Moved docs (git mv) into the shared Track Me layout: root `SETUP.md` → `processes/SETUP.md` (README now a short quick start); `architecture/` → `overview/` (with `adr/`); `guides/` → `processes/` (`ADDING_A_TEST` → `testing/`, `_MODULE_TEMPLATE` → `processes/templates/MODULE_TEMPLATE.md`); `TESTING_GUIDE` / `TEST_PLAN_*` / `project/TEST_EDGE_CASES` → `testing/`; `SHUTTLE_ROLLOUT` (live runbook) → `processes/`; `project/SHUTTLE_ASSIGNMENT_PLAN` → `history/` with a Historical note; `QA_UPDATE_TRIGGERS` folded into `processes/DOCS_RULES.md` and `testing/README.md`.
+  - New: `overview/ARCHITECTURE.md`, `processes/BRANCHING_AND_PRS.md`, `processes/DOCS_RULES.md`, `testing/README.md` (every test location, command, CI vs local, the two stray `node --test` files).
+  - Module docs checked against `src/`: ROUTES, BUSES, DRIVER and ADMIN were stubs and are now written out; ENROLLMENTS (enrollment keys, `/api/enrollments`, approval queue, enrolment forms) and SHUTTLES (assignment, shuttle keys) had no doc. Fixes: QR passes are `requireUser` (doc said any account) and `/api/attendance/rider/:riderId` was missing; `DELETE /api/notifications/device-token`, `/api/household/places`, `GET /api/enrollments/shuttles/:shuttleId/live` and the `driver:assignment` / `server:shutdown` socket events were undocumented; COMMUNICATIONS gained key files and tests.
+  - Deleted the `BOOKINGS.md` and `PRIVATE_ROUTES.md` removed-feature notes (their content is in ADMIN.md §8 and overview/ARCHITECTURE.md); cross-repo links are now full GitHub URLs.
+  - TESTING_GUIDE: rows for 18 test files that had none. CLAUDE.md map + "Every change updates its docs" rule; `scripts/check-docs.mjs` module map (new docs, unmapped utils, `docs/testing/TESTING_GUIDE.md` path); `.github/ISSUE_TEMPLATE/task.yml`, copilot instructions, pre-push comment, two code comments.
+- **Why:** owner asked for module-level docs in a proper folder structure covering processes, changes and tests.
+- **Contract impact:** none
+- **Tests:** none — docs only (one comment in `tests/unit/superadmin-envelope-shape.test.js`, one in `src/controllers/boardingController.js`)
+- **Docs updated:** all of `docs/`, CLAUDE.md, README.md, CHANGELOG.md link
+- **Migration:** none
+- **Follow-ups / known issues:** `.env.sandbox.example` still lists variables the code no longer reads (`ROOM_KEY_*`, `GOOGLE_ROADS_KEY`, `CUSTOM_ROUTE_THRESHOLD_*`, `REFRESH_TOKEN_SECRET`); `routeController.getRoutesPaginated` is exported but not mounted.
 
 ## 2026-12-22 — Profile picture: old save and read endpoints answered with no picture
 - **Branch:** claude/project-thread-x2nlcr
@@ -39,7 +55,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ## 2026-12-22 — Remove bookings, reviews, trip history, invite links and four unused endpoints
 - **Branch:** claude/project-thread-2yu7g9
-- **Modules touched:** bookings ([BOOKINGS.md](modules/BOOKINGS.md), now a removed-feature note), vehicles ([BUSES.md](modules/BUSES.md)), driver ([DRIVER.md](modules/DRIVER.md)), auth ([AUTH.md](modules/AUTH.md)), admin ([ADMIN.md](modules/ADMIN.md)), routes ([ROUTES.md](modules/ROUTES.md)), notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md)), sandbox ([SANDBOX.md](modules/SANDBOX.md))
+- **Modules touched:** bookings (`BOOKINGS.md`, then a removed-feature note; deleted 2026-12-22, see [ADMIN.md](modules/ADMIN.md)), vehicles ([BUSES.md](modules/BUSES.md)), driver ([DRIVER.md](modules/DRIVER.md)), auth ([AUTH.md](modules/AUTH.md)), admin ([ADMIN.md](modules/ADMIN.md)), routes ([ROUTES.md](modules/ROUTES.md)), notifications ([NOTIFICATIONS.md](modules/NOTIFICATIONS.md)), sandbox ([SANDBOX.md](modules/SANDBOX.md))
 - **What changed:**
   - **Bookings removed.** `/api/bookings` (all 8 endpoints), `bookingController`, the `Booking` model, `Vehicle.bookingEnabled` (+ its `?bookingEnabled=` filter, validator and index; the index is now `{ serviceType, isDeleted }`), the booking figures on the manager and super-admin dashboards, the `BOOKING_CONFIRMATION` / `PAYMENT_SUCCESS` notification types and `data.bookingId`, and the sandbox's booking fixtures.
   - **Vehicle reviews removed.** `/api/vehicle-reviews` (4 endpoints), `vehicleReviewController`, the `VehicleReview` model, the review figures on the super-admin reads, and `src/utils/vehicleManagerRollup.js` (it only rolled booking/review numbers up to managers). Rider account deletion still deletes a deleted rider's old rows from the `bookings` and `vehiclereviews` collections, through the raw collections.
@@ -68,7 +84,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 
 ## 2026-12-22: Merge the vehicle pairing branch, with its tests brought up to date
 - **Branch:** claude/project-thread-uthd8v (carries Viz Hunter's `feat/custom-route-pickup-drop`, e9f0b21 + e5777ad)
-- **Modules touched:** [ADMIN.md](modules/ADMIN.md), shuttle assignment ([SHUTTLE_ROLLOUT.md](SHUTTLE_ROLLOUT.md))
+- **Modules touched:** [ADMIN.md](modules/ADMIN.md), shuttle assignment ([SHUTTLE_ROLLOUT.md](processes/SHUTTLE_ROLLOUT.md))
 - **What changed:** brings in `PUT /api/manager/vehicles/:initialVehicleId/assignment` (first pairing creates the shuttle and key), pending counts per shuttle, seat capacity on vehicle writes, and retires `POST /api/manager/shuttles`. New drivers are no longer put on a vehicle at creation (`vehicleNumber` is a 400). The live web admin already calls the new route. Tests that still created drivers with a vehicle number are rewritten for the new flow, so the cross-manager scoping tests (issue #73) run again.
 - **Why:** the web admin on main calls a route that only existed on the branch.
 - **Contract impact:** POST /api/manager/drivers with `vehicleNumber` → 400; POST /api/manager/shuttles → 404; new PUT assignment route. Web admin already matches (its api.js has `pairVehicle`, no `vehicleNumber`).
@@ -160,7 +176,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Why:** user-app issue #61. An enrolled rider's trial-run shuttle asked for the key again, because the route fetch returned 404 and the app treated that as not enrolled.
 - **Contract impact:** `GET /api/routes/:routeId` returns 200 with `trial: true` for enrolled riders on trial runs (new `trial` flag, stops empty). Consumer: user-app `RouteDetailScreen` / `useRouteQuery`. [CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md) §6 updated.
 - **Tests:** `tests/integration/custom-routes.test.js` (trial record with no stops/line/recording; vehicle visible to an enrolled rider only; non-enrolled 404 on a trial run; the "hides the line until confirmed" case updated); `tests/integration/ws/custom-route-end-to-end.test.js` (step 3 expects the trial record instead of 404).
-- **Docs updated:** [CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md), [TESTING_GUIDE.md](TESTING_GUIDE.md) visibility row. The user-app docs are updated in the user-app PR.
+- **Docs updated:** [CUSTOM_ROUTES.md](modules/CUSTOM_ROUTES.md), [TESTING_GUIDE.md](testing/TESTING_GUIDE.md) visibility row. The user-app docs are updated in the user-app PR.
 - **Migration:** none.
 - **Follow-ups / known issues:** the full integration suite has 27 failures on a clean `origin/main` as well, all from missing local env (`QR_JWT_SECRET`, `DRIVER_ENROLLMENT_KEY_SECRET`, Google/Resend keys) and a few avatar/password expectations. They are not caused by this change.
 
@@ -537,7 +553,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 ## 2026-09-10 — communication:event / push data carry the message text
 
 - **Branch:** feature/comms-preset-trim
-- **Modules touched:** [communications](docs/modules/COMMUNICATIONS.md)
+- **Modules touched:** [communications](modules/COMMUNICATIONS.md)
 - **What changed:** `deliverMessage` (`src/services/communications.js`) now includes `text`,
   `sender`, and `absenceStatus` (from the `Message` being delivered) on the emitted
   `communication:event` socket payload and on the queued push's `data`. Previously the event
@@ -702,13 +718,13 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 ## 2026-08-23 — Audit remediation: security, offline and production-readiness findings
 
 - **Branch:** feature/audit-remediation
-- **Modules touched:** [`AUTH`](modules/AUTH.md), [`BOOKINGS`](modules/BOOKINGS.md),
+- **Modules touched:** [`AUTH`](modules/AUTH.md), `BOOKINGS` (doc removed),
   [`REALTIME`](modules/REALTIME.md), [`QR_ATTENDANCE`](modules/QR_ATTENDANCE.md)
 - **What changed:**
   - Commits the 2026-08-17 production-readiness / offline audit and the 2026-08-22 security
     assessment work, which had been left uncommitted in the working tree. Each item was
     re-checked against the source before committing; the full item-by-item verification lives
-    in [`AUDITDONE.md`](AUDITDONE.md).
+    in `AUDITDONE.md` (removed; in git history).
   - Kept as written: refresh tokens rejected as REST credentials, CSPRNG OTPs, constant-time
     hash comparison, verify-email attempt lockout and rate limit, atomic live-location upsert,
     `helmet`/`compression`, CORS whitelist, graceful shutdown, `/health` dbName gating, and the
@@ -724,7 +740,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
   Existing clients that still send those fields are unaffected, since they are simply ignored.
 - **Tests:** none added. Smoke suite unchanged at 3 passing / 0 failing. The authz cases for
   SEC-3/SEC-4/SEC-7 and a regression test for the booking price are still owed.
-- **Docs updated:** this entry, plus [`AUDITDONE.md`](AUDITDONE.md).
+- **Docs updated:** this entry, plus `AUDITDONE.md` (removed; in git history).
 - **Migration:** none.
 - **Follow-ups / known issues:** integration coverage for the corrected pricing path and the
   new authorization branches; `backend-run.log` is untracked and probably belongs in
@@ -1632,7 +1648,7 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
   existing `passenger.email` still populates). `userPayload` gains `profileKind`. All three
   consuming apps' docs updated in the same change.
 - **Tests:** ~25 new integration/unit/ws test files, one per behaviour listed in
-  [`TESTING_GUIDE.md`](TESTING_GUIDE.md)'s new "Rider Profiles" section — including the authz
+  [`TESTING_GUIDE.md`](testing/TESTING_GUIDE.md)'s new "Rider Profiles" section — including the authz
   failure cases (cross-identity 404s, the null-equality regression, MANAGED_PROFILE_FORBIDDEN).
   Also migrated 22 pre-existing integration suites off direct `Model.create({password})` account
   creation (they predated the Identity model and were silently failing login) — see

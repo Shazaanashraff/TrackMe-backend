@@ -54,6 +54,17 @@ requireUser`), with `/api/students` kept as a byte-identical legacy alias.
 | `PATCH` | `/api/riders/:riderId` | `updateRider` | Same fields, plus `avatarUrl` (a data URL, or `''` to clear). **On the `isSelf` row it also writes `name` / `phoneNumber` to the `User` account** — see §8. |
 | `DELETE` | `/api/riders/:riderId` | `archiveRider` | Soft delete. Any rider may go, the `isSelf` row included. 409 while an ACTIVE or PENDING enrolment exists; 409 `LAST_RIDER` when it is the only active rider on the account, so an account always keeps at least one. |
 
+Saved pickup / drop-off places for a household live under `/api/household/places`
+(`src/routes/householdPlaceRoutes.js`, `controllers/householdPlaceController.js`, `protect,
+requireUser`), scoped to the caller's account (`accountId`):
+
+| Method | Path | Controller fn | Notes |
+|---|---|---|---|
+| `GET` | `/api/household/places` | `listPlaces` | Active places, by label. |
+| `POST` | `/api/household/places` | `createPlace` | `{label, address, placeId?, coordinates: {lat, lng}}`; 400 without a label, address or valid coordinates. |
+| `PATCH` | `/api/household/places/:placeId` | `updatePlace` | Same body; 404 for another account's place. |
+| `DELETE` | `/api/household/places/:placeId` | `archivePlace` | Soft delete (`isActive: false`). |
+
 ## 3. Key files (one job each)
 
 | File | Responsibility |
@@ -70,6 +81,8 @@ requireUser`), with `/api/students` kept as a byte-identical legacy alias.
 | `src/utils/pushHelper.js` | `resolvePushTokensForRider` — unions push tokens across a household so a boarding push for a MANAGED profile reaches the account holder's device. |
 | `src/utils/avatar.js` | Shared base64 data-URL validation (regex + byte-length), reused by the MANAGED-profile 512 KB cap here and the PRIMARY 2 MB cap in `authController`. |
 | `src/utils/tokens.js`, `src/utils/accountPayload.js` | `issueTokensForUser` / `userPayload` — shared with `authController` so `switchProfile`'s response is byte-for-byte the same shape login already returns. |
+| `src/controllers/studentController.js`, `src/routes/riderRoutes.js`, `src/routes/studentRoutes.js` | `/api/riders` (and the `/api/students` alias). |
+| `src/controllers/householdPlaceController.js`, `src/models/HouseholdPlace.js` | Saved household places (`{accountId, isActive, label}` index). |
 | `scripts/migrate-rider-profiles.js` | Backfills `profileKind` on pre-existing `User` documents and rebuilds the indexes — see §8. |
 
 ## 4. Data model
@@ -221,10 +234,10 @@ flowchart TD
 | Integration | `tests/integration/manager-shared-identity-email.test.js` | Confirms MANAGED profiles never inflate `superAdminController`'s shared-email guard. |
 | WS | `tests/integration/ws/household-socket.test.js` | A PRIMARY connection auto-joins every household profile's `student:<id>` room. |
 
-Canonical matrix: [`../TESTING_GUIDE.md`](../TESTING_GUIDE.md).
+Canonical matrix: [`../testing/TESTING_GUIDE.md`](../testing/TESTING_GUIDE.md).
 
 ## 11. Change protocol
 
-See [`_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) §11. This module's response shapes are
+See [`../processes/templates/MODULE_TEMPLATE.md`](../processes/templates/MODULE_TEMPLATE.md) §11. This module's response shapes are
 consumed by `user-app` (`docs/modules/RIDER_PROFILES.md`) and `web-admin`
 (`docs/modules/ACCOUNTS.md`) — a shape change here updates both in the same PR.
