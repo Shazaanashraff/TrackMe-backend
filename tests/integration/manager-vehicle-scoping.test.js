@@ -50,7 +50,9 @@ beforeAll(async () => {
   school = await Organization.create({ name: `Scoping School ${Date.now()}`, serviceType: 'SCHOOL' });
 
   // The vehicle on the Vehicles page, then its driver on the Drivers page: the
-  // one way each is created.
+  // one way each is created. A driver can no longer be put on a vehicle while
+  // being created, so the pairing these endpoints read (vehicle.driverId, the
+  // legacy link live data still has until the shuttle migration) is set directly.
   const numberPlate = `CAB-${9000 + Math.floor(Math.random() * 999)}`;
   const createRes = await request(app).post('/api/manager/vehicle-accounts')
     .set(...authHeader(managerAToken))
@@ -59,8 +61,10 @@ beforeAll(async () => {
 
   const driverRes = await request(app).post('/api/manager/drivers')
     .set(...authHeader(managerAToken))
-    .send({ name: 'Owner Only Driver', password: 'DriverPass1!', vehicleNumber: numberPlate });
+    .send({ name: 'Owner Only Driver', password: 'DriverPass1!' });
+  expect(driverRes.status).toBe(201);
   driverId = driverRes.body.data._id;
+  await Vehicle.updateOne({ vehicleId, managerId: managerAId }, { $set: { driverId } });
 });
 
 afterAll(async () => {
