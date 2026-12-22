@@ -57,7 +57,9 @@ jobs:
           cat mongo.log
           grep -q READY mongo.log
       - name: Jest (touched suites)
-        run: npx jest --silent 2>&1 | grep -E '✕|FAIL|Tests:|Test Suites:' || true
+        run: |
+          npx jest --silent --json --outputFile=out.json tests/integration/manager-drivers.test.js tests/integration/qr-attendance.test.js tests/integration/driver-enrollment.test.js tests/integration/auth.test.js tests/integration/profiles.test.js tests/integration/places-proxy.test.js tests/integration/review-vehicle-request-branches.test.js tests/integration/manager-enrollment-roster.test.js tests/integration/session-lifetime.test.js tests/integration/enrollment-rider-path.test.js tests/integration/signup-category.test.js tests/integration/transit.test.js tests/integration/manager-enrollments-managed-profile.test.js tests/integration/enrollment-contact-phone.test.js tests/integration/review-vehicle-request-concurrency.test.js tests/integration/auth-managed-profile.test.js tests/integration/delete-route-orphan-vehicle.test.js tests/integration/reset-vehicle-account-password.test.js tests/integration/superadmin-operations-pagination.test.js tests/integration/delete-vehicle-orphan-driver.test.js tests/integration/auth-login-rate-limit.test.js tests/integration/driver-enrollment-key-self.test.js tests/integration/session-revocation.test.js tests/integration/route-path.test.js > /dev/null 2>&1 || true
+          node -e "const r=require('./out.json');for(const s of r.testResults)for(const t of s.assertionResults)if(t.status==='failed')console.log('XX '+s.name.split('/').slice(-1)[0]+' | '+t.fullName+' | '+(t.failureMessages[0]||'').split('\n').slice(0,3).join(' ').replace(/\u001b\[[0-9;]*m/g,'').slice(0,260))"
         env:
           NODE_ENV: test
           MONGODB_TEST_URI: mongodb://127.0.0.1:27017/trackme_test?replicaSet=testset
