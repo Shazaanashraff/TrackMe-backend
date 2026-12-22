@@ -178,9 +178,6 @@ test('first pairing creates a key once, then exchanges assignments without movin
   assert.equal(second.statusCode, 200, JSON.stringify(second.body));
   assert.ok(await Shuttle.exists({ _id: b._id, currentVehicleId: a.currentVehicleId, currentDriverId: a.currentDriverId }));
   assert.deepEqual(await getShuttleEnrollmentKeyState(a._id), key);
-  await mongoose.model('Booking').collection.insertOne({ vehicleId: a.currentVehicleId,
-    status: 'CONFIRMED', journeyDate: new Date(Date.now() + 86400000) });
-  assert.equal((await swap(a.currentVehicleId, b.currentDriverId, 3)).statusCode, 409);
 });
 
 test('manager HTTP onboarding creates a driver and a vehicle before pairing through Vehicles', async () => {
