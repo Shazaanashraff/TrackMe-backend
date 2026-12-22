@@ -6,7 +6,6 @@ const {
   getRouteById,
   updateRoute,
   deleteRoute,
-  getRoutesPaginated,
   toggleRouteStatus
 } = require('../controllers/routeController');
 const {
