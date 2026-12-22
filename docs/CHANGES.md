@@ -23,6 +23,19 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`processes/RELE
 
 ---
 
+## 2026-12-22 — Sandbox settings example and an unused route list function
+- **Branch:** claude/project-thread-2yu7g9
+- **Modules touched:** [SANDBOX](modules/SANDBOX.md), [ROUTES](modules/ROUTES.md)
+- **What changed:**
+  - `.env.sandbox.example`: removed settings nothing reads (`REFRESH_TOKEN_SECRET`, `GOOGLE_ROADS_KEY`, `CUSTOM_ROUTE_THRESHOLD_*`, `ROOM_KEY_*`) and listed the custom route settings the code does read (`CUSTOM_ROUTE_REQUIRED_RUNS`, `CUSTOM_ROUTE_MIN_POINTS`, `CUSTOM_ROUTE_MIN_METERS`).
+  - Removed `routeController.getRoutesPaginated`, which was imported but never mounted on any path.
+- **Why:** leftovers found during the docs restructure.
+- **Contract impact:** none (the function had no route).
+- **Tests:** none needed; `npm test`, unit tests and the require check pass.
+- **Docs updated:** ROUTES.md (dropped the "not mounted" note).
+- **Migration:** none
+- **Follow-ups / known issues:** none
+
 ## 2026-12-22 — Docs restructured into overview / modules / processes / testing / history
 - **Branch:** claude/project-thread-2yu7g9
 - **Modules touched:** docs only — every [module doc](modules/); new [ENROLLMENTS](modules/ENROLLMENTS.md) and [SHUTTLES](modules/SHUTTLES.md)

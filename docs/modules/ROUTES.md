@@ -97,7 +97,6 @@ flowchart TD
   Lankan set), `scripts/seed-all-sl-routes.js`; `npm run snap:stops` snaps stops onto real bus
   stops (needs the Places key). Geometry repair: `scripts/backfill-route-geometry.js`,
   `backfill-return-geometry.js`, `fix-geometry-derived-fields.js`, `verify-route-geometry.js`.
-- `routeController.getRoutesPaginated` is exported but **not mounted** on any path.
 
 ## 9. Known gotchas / regressions
 

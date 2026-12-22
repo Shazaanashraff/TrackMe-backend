@@ -273,46 +273,6 @@ exports.deleteRoute = async (req, res, next) => {
   }
 };
 
-// @desc    Get routes with pagination
-// @route   GET /api/routes/list/paginated
-exports.getRoutesPaginated = async (req, res, next) => {
-  try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 10;
-    const skip = (page - 1) * limit;
-
-    // Unauthenticated endpoint — never surface a hidden/custom PRIVATE route.
-    const filter = { isDeleted: false, ...listableRouteFilter() };
-    if (req.query.isActive) {
-      filter.isActive = req.query.isActive === 'true';
-    }
-    if (req.query.serviceType && SERVICE_TYPES.includes(String(req.query.serviceType).toUpperCase())) {
-      filter.serviceType = String(req.query.serviceType).toUpperCase();
-    }
-
-    const routes = await Route.find(filter)
-      .select('-stops -pathPolyline -pathPolylineReturn')
-      .skip(skip)
-      .limit(limit)
-      .sort({ createdAt: -1 });
-
-    const total = await Route.countDocuments(filter);
-
-    res.status(200).json({
-      success: true,
-      data: routes.map(projectListedRoute),
-      pagination: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit)
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
 // @desc    Toggle route active status
 // @route   PATCH /api/routes/:routeId/toggle
 exports.toggleRouteStatus = async (req, res, next) => {
