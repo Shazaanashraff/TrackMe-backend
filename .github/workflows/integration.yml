@@ -43,6 +43,10 @@ jobs:
         env:
           NODE_ENV: test
           MONGODB_TEST_URI: mongodb://127.0.0.1:27017/trackme_test?replicaSet=testset
+          # Test-only values. A developer's .env normally supplies these locally.
+          JWT_SECRET: ci-integration-jwt-secret-not-used-anywhere-else
+          QR_JWT_SECRET: ci-integration-qr-secret-not-used-anywhere-else
+          DRIVER_ENROLLMENT_KEY_SECRET: ci-integration-enrollment-secret-not-used-anywhere-else
 
       - name: Shuttle assignment (node --test, own in-memory MongoDB)
         run: node --test tests/shuttle-assignment.integration.test.js
