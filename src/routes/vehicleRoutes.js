@@ -9,9 +9,7 @@ const {
   getVehicleById,
   updateVehicle,
   deleteVehicle,
-  getAllVehicles,
-  updateMaintenanceStatus,
-  getVehiclesStats,
+  updateMaintenanceStatus
 } = require('../controllers/vehicleController');
 const {
   validateUpdateVehicle,
@@ -40,12 +38,6 @@ router.get('/routes/:routeId/path', optionalAuth, getRoutePath);
 
 // GET /api/vehicle/walk - real walking polyline between two points (one call per confirm)
 router.get('/walk', getWalkPath);
-
-// GET /api/vehicle/stats/overview - Get vehicle statistics
-router.get('/stats/overview', getVehiclesStats);
-
-// GET /api/vehicle/list/all - Get all vehicles (paginated)
-router.get('/list/all', getAllVehicles);
 
 // GET /api/vehicle/my-vehicle - Get driver's vehicle (driver only)
 router.get('/my-vehicle', protect, requireDriver, getMyVehicle);

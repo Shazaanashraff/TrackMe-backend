@@ -48,6 +48,12 @@ All under `/api/auth` (`src/routes/authRoutes.js`). Every public endpoint runs a
 | `POST` | `/delete-account` | `protect` + `requireUser` | `accountController.deleteAccount` | `{ code }`. Schedules deletion after a grace period (§8 "Account deletion"); returns `purgeAt`. Already scheduled ⇒ 409 `ACCOUNT_PENDING_DELETION`. |
 | `POST` | `/delete-account/cancel` | `protect` + `requireUser` + `requirePrimaryProfile` | `accountController.cancelDeletion` | "Keep my account". Restores the ended enrollments, returns `user` and `restoredEnrollments`. Not scheduled ⇒ 409 `NOT_PENDING_DELETION`. |
 
+**Removed (2026-12-22):** `POST /account-setup/validate` and `POST /account-setup/complete`, the
+manager invite / reset-by-link flow, with `src/utils/accountSetup.js`, the `Manager.accountSetup`
+token field and their validators. Nothing had created a setup token since the super admin started
+setting a manager's password directly (see [`ADMIN.md`](ADMIN.md)), and the web admin's
+`/activate` page that called them is being removed. Both paths now answer 404.
+
 ## 3. Key files (one job each)
 
 | File | Responsibility |
@@ -151,7 +157,7 @@ flowchart TD
 
 | Effect | Trigger | Detail |
 |---|---|---|
-| Email | register / resend / forgot-password / manager invite+reset | OTP or link delivery through `utils/mailer.js`: Resend first, then the SMTP (nodemailer) fallback when Resend is unset, errors, or throws (`SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`). Resend only delivers to its account owner until a sender domain is verified, so the fallback keeps verification codes reaching everyone meanwhile. |
+| Email | register / resend / forgot-password / account emails | OTP or link delivery through `utils/mailer.js`: Resend first, then the SMTP (nodemailer) fallback when Resend is unset, errors, or throws (`SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`). Resend only delivers to its account owner until a sender domain is verified, so the fallback keeps verification codes reaching everyone meanwhile. |
 | Account bootstrap | server start | `ensureSuperAdminAccount` creates the super-admin if absent. |
 | Email | account code / change password / deletion scheduled, cancelled, purged | `utils/accountEmails.js`. A failed send never fails the action (except the code request itself, 502 in production). |
 | Driver + manager notice | deletion scheduled / cancelled | Driver: a `driverOnly` system message in the rider's chat thread (ACTIVE enrollments only), pushed by the communications dispatcher. Manager: a `recipientRole: 'manager'` Notification (`RIDER_ACCOUNT_DELETED` / `RIDER_ACCOUNT_RESTORED`) announced on `account:<managerId>`, plus an email. |
@@ -206,7 +212,9 @@ flowchart TD
   `_id`s; a row is skipped if its driver or rider is gone). After `purgeAt`, the sweep, a sign-in
   (410 `ACCOUNT_DELETED`) or a register purges: household `User`s, `RiderProfile`s, places,
   enrollments, organization profiles, rider notifications, chats (conversations, messages,
-  absences, announcement recipients, push deliveries), bookings and reviews. `BoardingEvent`s stay
+  absences, announcement recipients, push deliveries), and any rows an older build left in the
+  removed `bookings` and `vehiclereviews` collections (deleted through the raw collections, as
+  those models are gone). `BoardingEvent`s stay
   with `lat`/`lng` nulled and show as "Deleted rider"; the manager's notices stay without the
   name. The `Identity` is deleted only when no other profile still uses it.
 

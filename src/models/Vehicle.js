@@ -97,10 +97,6 @@ const vehicleSchema = new mongoose.Schema({
     default: 'PUBLIC',
     uppercase: true
   },
-  bookingEnabled: {
-    type: Boolean,
-    default: true
-  },
   isActive: {
     type: Boolean,
     default: false
@@ -140,6 +136,6 @@ vehicleSchema.index({ dropRouteId: 1, isDeleted: 1 });
 vehicleSchema.index({ driverId: 1 });
 vehicleSchema.index({ managerId: 1 });
 vehicleSchema.index({ isActive: 1, maintenanceStatus: 1 });
-vehicleSchema.index({ serviceType: 1, bookingEnabled: 1, isDeleted: 1 });
+vehicleSchema.index({ serviceType: 1, isDeleted: 1 });
 
 module.exports = mongoose.model('Vehicle', vehicleSchema);

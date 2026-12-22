@@ -13,13 +13,9 @@
 
 jest.mock('../../src/models/Manager');
 jest.mock('../../src/models/Vehicle');
-jest.mock('../../src/models/Booking');
-jest.mock('../../src/models/VehicleReview');
 
 const Manager = require('../../src/models/Manager');
 const Vehicle = require('../../src/models/Vehicle');
-const Booking = require('../../src/models/Booking');
-const VehicleReview = require('../../src/models/VehicleReview');
 const superAdminController = require('../../src/controllers/superAdminController');
 
 // A minimal stand-in for a Mongoose Query: every chained method (sort/select/
@@ -89,13 +85,8 @@ describe('getOperationsOverview response envelope (issue #61)', () => {
   beforeEach(() => {
     Manager.find.mockReturnValue(chainable([sampleManager]));
     Manager.countDocuments.mockResolvedValue(1);
-    // getOperationsOverview (issue #83) fetches the page's vehicles first — via
-    // Vehicle.find(...).select(...).lean() — to $match Booking/VehicleReview
-    // aggregations directly on vehicleId instead of $lookup-ing against `vehicles`.
-    Vehicle.find.mockReturnValue(chainable([]));
+    // One aggregation of the page's vehicles, grouped by manager.
     Vehicle.aggregate.mockResolvedValue([]);
-    Booking.aggregate.mockResolvedValue([]);
-    VehicleReview.aggregate.mockResolvedValue([]);
   });
 
   it('includes count but omits pagination when the caller does not opt into paging', async () => {
@@ -126,8 +117,6 @@ describe('getManagerVehicleDetails response envelope (issue #61)', () => {
   it('stays a bare {success, data} single-resource response — no count/pagination', async () => {
     Manager.findById.mockReturnValue(chainable(sampleManager));
     Vehicle.find.mockReturnValue(chainable([]));
-    Booking.aggregate.mockResolvedValue([]);
-    VehicleReview.aggregate.mockResolvedValue([]);
 
     const req = { params: { managerId: 'mgr-1' } };
     const res = mockRes();

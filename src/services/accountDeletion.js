@@ -9,8 +9,6 @@ const HouseholdPlace = require('../models/HouseholdPlace');
 const StudentOrganizationProfile = require('../models/StudentOrganizationProfile');
 const Notification = require('../models/Notification');
 const BoardingEvent = require('../models/BoardingEvent');
-const Booking = require('../models/Booking');
-const VehicleReview = require('../models/VehicleReview');
 const { Conversation, Message, Absence, Announcement, PushDelivery } = require('../models/Communication');
 const { findProfilesForIdentity } = require('../utils/identityRegistry');
 const { revokeSessions } = require('../utils/sessions');
@@ -244,8 +242,11 @@ const purgeAccount = async (primary) => {
     Absence.deleteMany({ $or: [{ riderId: { $in: riderIds } }, { accountId: { $in: userIds } }] }),
     Announcement.updateMany({ 'recipients.riderId': { $in: riderIds } }, { $pull: { recipients: { riderId: { $in: riderIds } } } }),
     PushDelivery.deleteMany({ recipientId: { $in: userIds } }),
-    Booking.deleteMany({ userId: { $in: userIds } }),
-    VehicleReview.deleteMany({ userId: { $in: userIds } }),
+    // Bookings and vehicle reviews were removed as features on 2026-12-22, but
+    // rows an older build wrote may still sit in these collections. Their models
+    // are gone, so delete the rider's rows through the raw collections.
+    mongoose.connection.collection('bookings').deleteMany({ userId: { $in: userIds } }),
+    mongoose.connection.collection('vehiclereviews').deleteMany({ userId: { $in: userIds } }),
     // Kept for the operator's attendance records; the rider row they point at
     // is deleted below, so only the location needs removing.
     BoardingEvent.updateMany({ studentId: { $in: riderIds } }, { $set: { lat: null, lng: null } })

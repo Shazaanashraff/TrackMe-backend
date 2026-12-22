@@ -1,25 +1,27 @@
-# BOOKINGS — TrackMe Backend
+# BOOKINGS — TrackMe Backend (removed)
 
-Seat bookings. Note the passenger app currently keeps its bookings screens unmounted from navigation.
+**Status:** `REMOVED` (2026-12-22, branch `claude/project-thread-2yu7g9`). There is no seat
+booking in the product: no app created a booking (the passenger app's booking screens were never
+mounted and its booking client code is being deleted), the web admin showed no booking figures,
+and the driver app never called it.
 
-**Status:** `PLANNED (doc)` — the code is shipped; **this document is not yet written**.
-Do not treat its absence as "no such feature". Read the source below, then fill this file in
-from [`../guides/_MODULE_TEMPLATE.md`](../guides/_MODULE_TEMPLATE.md) (backend variant) as part
-of your next change here — that is the change protocol, not optional extra work.
+What went with it:
 
-## Source of truth until this doc exists
+- the whole `/api/bookings` API (`POST /`, `GET /:bookingId`, `GET /user/my-bookings`,
+  `GET /vehicle/:vehicleId/available-seats`, `GET /vehicle/:vehicleId/bookings`,
+  `GET /admin/overview`, `PATCH /:bookingId/confirm-payment`, `PATCH /:bookingId/cancel`);
+- `src/routes/bookingRoutes.js`, `src/controllers/bookingController.js`, `src/models/Booking.js`;
+- the `Vehicle.bookingEnabled` flag (and the `?bookingEnabled=` filter on
+  `GET /api/vehicle/route/:routeId`);
+- the booking figures in `GET /api/manager/dashboard` (`bookings`, `fleet.bookingEnabledVehicles`)
+  and in the super-admin reads (`bookings` on the dashboard and on each operations row,
+  `bookingKpis` on a manager, `bookingMetrics` on each vehicle);
+- the `BOOKING_CONFIRMATION` and `PAYMENT_SUCCESS` notification types and `data.bookingId`;
+- the sandbox's 12 booking fixtures.
 
-`src/routes/bookingRoutes.js`, `src/controllers/bookingController.js`, `src/models/Booking.js`
+Rows an older build wrote may still sit in the `bookings` collection. Nothing reads them;
+rider account deletion (`src/services/accountDeletion.js`) still deletes a deleted rider's rows
+through the raw collection, and `npm run seed:sandbox` empties it in the sandbox. The old design is
+in git history if it ever comes back.
 
-## What this doc must cover
-
-Follow the template's section order: Purpose · API surface (method/path/auth/controller) ·
-Key files · Data model (indexes + invariants) · Request flow · **Authorization & security rules**
-· Side effects (socket/push/external) · **Not visible in the API surface** · Gotchas ·
-Tests · Change protocol.
-
-Pay particular attention to:
-- the **auth middleware** guarding each endpoint (`src/middleware/auth.js`), and ownership
-  scoping beyond the role check;
-- which **client apps consume it**, so a contract change updates their module docs too;
-- any invariant enforced by a **Mongoose index** rather than controller code.
+This file is kept only because other repos link to it (web-admin's `docs/modules/DASHBOARD.md`).

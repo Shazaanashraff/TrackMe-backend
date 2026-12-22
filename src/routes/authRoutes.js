@@ -11,8 +11,6 @@ const {
 	requestPasswordResetOtp,
 	verifyPasswordResetOtp,
 	resetPasswordWithToken,
-	validateAccountSetup,
-	completeAccountSetup,
 	getMe,
 	updateProfile,
 	updateAvatar
@@ -26,8 +24,6 @@ const {
 	validateForgotPasswordRequest,
 	validateForgotPasswordVerifyOtp,
 	validateForgotPasswordReset,
-	validateAccountSetupValidate,
-	validateAccountSetupComplete,
 	validateAccountCodeRequest,
 	validateVerifyAccountCode,
 	validateChangePassword,
@@ -108,12 +104,6 @@ router.post('/forgot-password/verify-otp', validateForgotPasswordVerifyOtp, hand
 
 // POST /api/auth/forgot-password/reset
 router.post('/forgot-password/reset', validateForgotPasswordReset, handleValidationErrors, resetPasswordWithToken);
-
-// POST /api/auth/account-setup/validate  (public — invite/reset link lookup)
-router.post('/account-setup/validate', validateAccountSetupValidate, handleValidationErrors, validateAccountSetup);
-
-// POST /api/auth/account-setup/complete  (public — manager sets their own password)
-router.post('/account-setup/complete', validateAccountSetupComplete, handleValidationErrors, completeAccountSetup);
 
 // POST /api/auth/logout
 router.post('/logout', protect, logout);

@@ -22,7 +22,7 @@ manager drawing one, the driver drives it. The first N rides (default 5) are rec
 map-matched to the road network, and the ride that agrees most with the others becomes the route.
 The hard constraint: **a custom route is visible only to the people it belongs to** (its manager,
 its driver, super-admins, and riders enrolled with that driver once it is live) — it must never
-leak into public lists, search, planning, stats or the shared path cache.
+leak into public lists, search, planning or the shared path cache.
 
 ### Pickup and drop journeys
 
@@ -189,7 +189,7 @@ line, ordered along it.
   A rider with no enrolment on the route, and every other caller, still gets 404 / an empty list. Once the
   route is `ACTIVE` the rider gets the full route, path and stops as before.
 - `listableRouteFilter()` (`origin: { $ne: 'RECORDED' }`) keeps custom routes out of `GET /api/routes`,
-  `/paginated`, `/api/vehicle/routes`, `/stops`, `/plan` and the stats — **at every status**.
+  `/paginated`, `/api/vehicle/routes`, `/stops` and `/plan` — **at every status**.
 - `getRoutePath` never puts a custom route in `pathCache` (served with no access check) and never calls the
   Google fallback for one.
 - A route in `RECORDING`/`PENDING_REVIEW` is not assignable to another vehicle (`getManagerAssignableRoutes`,

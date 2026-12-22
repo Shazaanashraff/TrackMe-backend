@@ -123,9 +123,6 @@ exports.validateUpdateVehicle = [
   body('serviceType')
     .optional()
     .isIn(SERVICE_TYPES).withMessage('Invalid service type'),
-  body('bookingEnabled')
-    .optional()
-    .isBoolean().withMessage('bookingEnabled must be a boolean'),
   body('maintenanceStatus')
     .optional()
     .isIn(['ACTIVE', 'MAINTENANCE', 'OUT_OF_SERVICE']).withMessage('Invalid maintenance status'),
@@ -363,66 +360,11 @@ exports.validateManagerPasswordReset = [
     .matches(/[^A-Za-z0-9]/).withMessage('Password must contain at least one special character')
 ];
 
-// Public invite/reset link endpoints (manager sets their own password).
-exports.validateAccountSetupValidate = [
-  body('token')
-    .trim()
-    .notEmpty().withMessage('Token is required')
-];
-
-exports.validateAccountSetupComplete = [
-  body('token')
-    .trim()
-    .notEmpty().withMessage('Token is required'),
-  body('password')
-    .notEmpty().withMessage('Password is required')
-    .isLength({ min: 8, max: 64 }).withMessage('Password must be between 8 and 64 characters')
-];
-
 exports.validateAssignVehicles = [
   body('vehicleIds')
     .isArray({ min: 1 }).withMessage('vehicleIds must be a non-empty array'),
   body('vehicleIds.*')
     .isMongoId().withMessage('Each vehicleId must be a valid Mongo ID')
-];
-
-exports.validateCreateVehicleReview = [
-  body('vehicleId')
-    .isMongoId().withMessage('Valid vehicleId is required'),
-  body('rating')
-    .isInt({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
-  body('title')
-    .optional()
-    .trim()
-    .isLength({ max: 120 }).withMessage('Title cannot exceed 120 characters'),
-  body('comment')
-    .optional()
-    .trim()
-    .isLength({ max: 1200 }).withMessage('Comment cannot exceed 1200 characters')
-];
-
-exports.validateUpdateVehicleReview = [
-  body('rating')
-    .optional()
-    .isInt({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
-  body('title')
-    .optional()
-    .trim()
-    .isLength({ max: 120 }).withMessage('Title cannot exceed 120 characters'),
-  body('comment')
-    .optional()
-    .trim()
-    .isLength({ max: 1200 }).withMessage('Comment cannot exceed 1200 characters')
-];
-
-exports.validateReviewId = [
-  param('reviewId')
-    .isMongoId().withMessage('Invalid review id')
-];
-
-exports.validateVehicleObjectId = [
-  param('vehicleId')
-    .isMongoId().withMessage('Invalid vehicle id')
 ];
 
 exports.validateVehicleRequestId = [

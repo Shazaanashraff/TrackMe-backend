@@ -2,8 +2,6 @@ const Manager = require('../models/Manager');
 const Driver = require('../models/Driver');
 const Vehicle = require('../models/Vehicle');
 const Shuttle = require('../models/Shuttle');
-const Booking = require('../models/Booking');
-const VehicleReview = require('../models/VehicleReview');
 const Route = require('../models/Route');
 const Organization = require('../models/Organization');
 const ManagerVehicleRequest = require('../models/ManagerVehicleRequest');
@@ -21,11 +19,6 @@ const {
 } = require('../utils/identityRegistry');
 const { adminSetOrMailReset } = require('../utils/passwordReset');
 const { allRequestedIdsFound } = require('../utils/idValidation');
-const {
-  buildVehicleManagerMap,
-  rollUpBookingStatsByManager,
-  rollUpReviewStatsByManager
-} = require('../utils/vehicleManagerRollup');
 const {
   listOrganizations,
   createOrganization: createOrganizationRecord,
@@ -228,65 +221,23 @@ exports.getManagerById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Manager not found' });
     }
 
-    // Fetch this manager's vehicle ids first (managerId is indexed on
-    // Vehicle) so the Booking/VehicleReview aggregations below can $match
-    // directly on `vehicleId` — an index seek on the compound
-    // { vehicleId, journeyDate, status } / { vehicleId, createdAt } indexes
-    // — instead of $lookup-ing every Booking/VehicleReview document against
-    // `vehicles` and filtering after the join (issue #83).
-    const managerVehicleIds = await Vehicle.find({ managerId: manager._id, isDeleted: false })
-      .distinct('_id');
-
-    const [fleetCounts, bookingKpis, reviewKpis] = await Promise.all([
-      Vehicle.aggregate([
-        { $match: { managerId: manager._id, isDeleted: false } },
-        {
-          $group: {
-            _id: null,
-            totalVehicles: { $sum: 1 },
-            activeVehicles: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
-            inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
-          }
+    const fleetCounts = await Vehicle.aggregate([
+      { $match: { managerId: manager._id, isDeleted: false } },
+      {
+        $group: {
+          _id: null,
+          totalVehicles: { $sum: 1 },
+          activeVehicles: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
+          inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
         }
-      ]),
-      Booking.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: managerVehicleIds } } },
-        {
-          $group: {
-            _id: null,
-            totalBookings: { $sum: 1 },
-            confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'CONFIRMED'] }, 1, 0] } },
-            cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
-            totalRevenue: {
-              $sum: {
-                $cond: [{ $eq: ['$status', 'CONFIRMED'] }, '$totalPrice', 0]
-              }
-            }
-          }
-        }
-      ]),
-      VehicleReview.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: managerVehicleIds } } },
-        {
-          $group: {
-            _id: null,
-            reviewCount: { $sum: 1 },
-            averageRating: { $avg: '$rating' }
-          }
-        }
-      ])
+      }
     ]);
 
     return res.status(200).json({
       success: true,
       data: {
         manager: sanitizeManager(manager),
-        fleet: fleetCounts[0] || { totalVehicles: 0, activeVehicles: 0, inactiveVehicles: 0 },
-        bookingKpis: bookingKpis[0] || { totalBookings: 0, confirmedBookings: 0, cancelledBookings: 0, totalRevenue: 0 },
-        reviewKpis: {
-          reviewCount: reviewKpis[0]?.reviewCount || 0,
-          averageRating: Number((reviewKpis[0]?.averageRating || 0).toFixed(2))
-        }
+        fleet: fleetCounts[0] || { totalVehicles: 0, activeVehicles: 0, inactiveVehicles: 0 }
       }
     });
   } catch (error) {
@@ -528,7 +479,7 @@ exports.assignVehiclesToManager = async (req, res, next) => {
 
 exports.getSuperAdminDashboard = async (req, res, next) => {
   try {
-    const [managerCounts, vehicleCounts, bookingSummary, reviewSummary] = await Promise.all([
+    const [managerCounts, vehicleCounts] = await Promise.all([
       Manager.aggregate([
         {
           $group: {
@@ -552,32 +503,6 @@ exports.getSuperAdminDashboard = async (req, res, next) => {
             }
           }
         }
-      ]),
-      Booking.aggregate([
-        { $match: { isDeleted: false } },
-        {
-          $group: {
-            _id: null,
-            totalBookings: { $sum: 1 },
-            confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'CONFIRMED'] }, 1, 0] } },
-            cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
-            totalRevenue: {
-              $sum: {
-                $cond: [{ $eq: ['$status', 'CONFIRMED'] }, '$totalPrice', 0]
-              }
-            }
-          }
-        }
-      ]),
-      VehicleReview.aggregate([
-        { $match: { isDeleted: false } },
-        {
-          $group: {
-            _id: null,
-            totalReviews: { $sum: 1 },
-            averageRating: { $avg: '$rating' }
-          }
-        }
       ])
     ]);
 
@@ -585,12 +510,7 @@ exports.getSuperAdminDashboard = async (req, res, next) => {
       success: true,
       data: {
         managers: managerCounts[0] || { totalManagers: 0, activeManagers: 0, inactiveManagers: 0 },
-        vehicles: vehicleCounts[0] || { totalVehicles: 0, activeVehicles: 0, inactiveVehicles: 0, maintenanceVehicles: 0 },
-        bookings: bookingSummary[0] || { totalBookings: 0, confirmedBookings: 0, cancelledBookings: 0, totalRevenue: 0 },
-        reviews: {
-          totalReviews: reviewSummary[0]?.totalReviews || 0,
-          averageRating: Number((reviewSummary[0]?.averageRating || 0).toFixed(2))
-        }
+        vehicles: vehicleCounts[0] || { totalVehicles: 0, activeVehicles: 0, inactiveVehicles: 0, maintenanceVehicles: 0 }
       }
     });
   } catch (error) {
@@ -623,79 +543,25 @@ exports.getOperationsOverview = async (req, res, next) => {
 
     const managerIds = managers.map((manager) => manager._id);
 
-    // Fetch the (small, managerId-indexed) list of vehicles belonging to
-    // this page of managers first, so the Booking/VehicleReview
-    // aggregations below can $match directly on `vehicleId` — an index
-    // seek — instead of $lookup-ing every Booking/VehicleReview document
-    // against `vehicles` and filtering after the join (issue #83). Booking
-    // and VehicleReview have no `managerId` field of their own, so the
-    // per-vehicle results are rolled up to per-manager totals in
-    // application code via `vehicleManagerRollup`.
-    const pageVehicles = await Vehicle.find({ isDeleted: false, managerId: { $in: managerIds } })
-      .select('_id managerId')
-      .lean();
-    const vehicleManagerMap = buildVehicleManagerMap(pageVehicles);
-    const pageVehicleIds = pageVehicles.map((vehicle) => vehicle._id);
-
-    const [fleetByManager, bookingsByVehicle, reviewsByVehicle] = await Promise.all([
-      Vehicle.aggregate([
-        { $match: { isDeleted: false, managerId: { $in: managerIds } } },
-        {
-          $group: {
-            _id: '$managerId',
-            totalVehicles: { $sum: 1 },
-            activeVehicles: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
-            inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
-          }
+    const fleetByManager = await Vehicle.aggregate([
+      { $match: { isDeleted: false, managerId: { $in: managerIds } } },
+      {
+        $group: {
+          _id: '$managerId',
+          totalVehicles: { $sum: 1 },
+          activeVehicles: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
+          inactiveVehicles: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
         }
-      ]),
-      Booking.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: pageVehicleIds } } },
-        {
-          $group: {
-            _id: '$vehicleId',
-            totalBookings: { $sum: 1 },
-            confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'CONFIRMED'] }, 1, 0] } },
-            cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
-            totalRevenue: {
-              $sum: {
-                $cond: [{ $eq: ['$status', 'CONFIRMED'] }, '$totalPrice', 0]
-              }
-            }
-          }
-        }
-      ]),
-      VehicleReview.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: pageVehicleIds } } },
-        {
-          $group: {
-            _id: '$vehicleId',
-            averageRating: { $avg: '$rating' },
-            reviewCount: { $sum: 1 }
-          }
-        }
-      ])
+      }
     ]);
 
     const fleetMap = new Map(fleetByManager.map((item) => [String(item._id), item]));
-    const bookingMap = rollUpBookingStatsByManager(bookingsByVehicle, vehicleManagerMap);
-    const reviewMap = rollUpReviewStatsByManager(reviewsByVehicle, vehicleManagerMap);
 
     const data = managers.map((manager) => {
       const fleet = fleetMap.get(String(manager._id)) || {
         totalVehicles: 0,
         activeVehicles: 0,
         inactiveVehicles: 0
-      };
-      const booking = bookingMap.get(String(manager._id)) || {
-        totalBookings: 0,
-        confirmedBookings: 0,
-        cancelledBookings: 0,
-        totalRevenue: 0
-      };
-      const review = reviewMap.get(String(manager._id)) || {
-        averageRating: 0,
-        reviewCount: 0
       };
 
       return {
@@ -704,12 +570,7 @@ exports.getOperationsOverview = async (req, res, next) => {
         managerEmail: manager.email,
         isActive: manager.isActive !== false,
         createdAt: manager.createdAt,
-        fleet,
-        bookings: booking,
-        reviews: {
-          averageRating: Number((review.averageRating || 0).toFixed(2)),
-          reviewCount: review.reviewCount || 0
-        }
+        fleet
       };
     });
 
@@ -751,67 +612,11 @@ exports.getManagerVehicleDetails = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    const vehicleIds = vehicles.map((vehicle) => vehicle._id);
-
-    const [bookingByVehicle, reviewByVehicle] = await Promise.all([
-      Booking.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: vehicleIds } } },
-        {
-          $group: {
-            _id: '$vehicleId',
-            totalBookings: { $sum: 1 },
-            confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'CONFIRMED'] }, 1, 0] } },
-            cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
-            totalRevenue: {
-              $sum: {
-                $cond: [{ $eq: ['$status', 'CONFIRMED'] }, '$totalPrice', 0]
-              }
-            }
-          }
-        }
-      ]),
-      VehicleReview.aggregate([
-        { $match: { isDeleted: false, vehicleId: { $in: vehicleIds } } },
-        {
-          $group: {
-            _id: '$vehicleId',
-            averageRating: { $avg: '$rating' },
-            reviewCount: { $sum: 1 }
-          }
-        }
-      ])
-    ]);
-
-    const bookingMap = new Map(bookingByVehicle.map((item) => [String(item._id), item]));
-    const reviewMap = new Map(reviewByVehicle.map((item) => [String(item._id), item]));
-
-    const vehicleDetails = vehicles.map((vehicle) => {
-      const booking = bookingMap.get(String(vehicle._id)) || {
-        totalBookings: 0,
-        confirmedBookings: 0,
-        cancelledBookings: 0,
-        totalRevenue: 0
-      };
-      const review = reviewMap.get(String(vehicle._id)) || {
-        averageRating: 0,
-        reviewCount: 0
-      };
-
-      return {
-        ...vehicle,
-        bookingMetrics: booking,
-        reviewMetrics: {
-          averageRating: Number((review.averageRating || 0).toFixed(2)),
-          reviewCount: review.reviewCount || 0
-        }
-      };
-    });
-
     return res.status(200).json({
       success: true,
       data: {
         manager,
-        vehicles: vehicleDetails
+        vehicles
       }
     });
   } catch (error) {
@@ -963,7 +768,6 @@ exports.reviewVehicleRequest = async (req, res, next) => {
         routeId: rawVehiclePayload.routeId,
         vehicleType: rawVehiclePayload.vehicleType,
         serviceType: rawVehiclePayload.serviceType,
-        bookingEnabled: rawVehiclePayload.bookingEnabled,
         seatCapacity: rawVehiclePayload.seatCapacity,
         organization: rawVehiclePayload.organization
       };

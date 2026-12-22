@@ -25,7 +25,6 @@ const User = require('../src/models/User');
 const Vehicle = require('../src/models/Vehicle');
 const Route = require('../src/models/Route');
 const Organization = require('../src/models/Organization');
-const Booking = require('../src/models/Booking');
 const ManagerVehicleRequest = require('../src/models/ManagerVehicleRequest');
 const RiderProfile = require('../src/models/RiderProfile');
 const DriverEnrollment = require('../src/models/DriverEnrollment');
@@ -77,7 +76,8 @@ async function wipeCollections() {
     Vehicle.deleteMany({}),
     Route.deleteMany({}),
     Organization.deleteMany({}),
-    Booking.deleteMany({}),
+    // Bookings were removed as a feature on 2026-12-22; clear rows an older seed left.
+    mongoose.connection.collection('bookings').deleteMany({}),
     ManagerVehicleRequest.deleteMany({}),
     RiderProfile.deleteMany({}),
     DriverEnrollment.deleteMany({}),
@@ -534,29 +534,6 @@ async function seedLiveTracking(rider, drivers, vehicles) {
   return { riderProfile, enrolledDriver, liveVehicle, offlineVehicle };
 }
 
-async function seedBookings(routes, vehicles, rider) {
-  const routesById = new Map(routes.map((route) => [route.routeId, route]));
-
-  const fixtures = Array.from({ length: 12 }, (_, i) => {
-    const vehicle = vehicles[i % vehicles.length];
-    const route = routesById.get(vehicle.routeId);
-    return {
-      userId: rider._id,
-      vehicleId: vehicle._id,
-      routeId: route._id,
-      seatNumbers: [i + 1],
-      totalPassengers: 1,
-      pricePerSeat: route.fare,
-      totalPrice: route.fare,
-      journeyDate: new Date(Date.now() + (i + 1) * 24 * 60 * 60 * 1000),
-      status: i % 4 === 0 ? 'CANCELLED' : 'CONFIRMED',
-      passengerDetails: [{ name: 'Sandbox Rider', phone: '0770000001', gender: 'O', age: 30 }],
-    };
-  });
-
-  return Booking.insertMany(fixtures);
-}
-
 const pendingVehicle = (vehicleId, vehicleName, numberPlate) => ({
   vehicle: {
     vehicleId,
@@ -566,7 +543,6 @@ const pendingVehicle = (vehicleId, vehicleName, numberPlate) => ({
     routeId: '',
     vehicleType: 'AC',
     serviceType: 'PUBLIC',
-    bookingEnabled: true,
     organization: null,
   },
   driver: null,
@@ -638,7 +614,7 @@ async function main() {
   // what the current code actually declares before seeding against them.
   await Promise.all(
     [
-      Identity, SuperAdmin, Manager, Driver, User, Vehicle, Route, Organization, Booking, ManagerVehicleRequest,
+      Identity, SuperAdmin, Manager, Driver, User, Vehicle, Route, Organization, ManagerVehicleRequest,
       RiderProfile, DriverEnrollment, VehicleLiveLocation, RouteRecordingRun,
     ].map((model) => model.syncIndexes())
   );
@@ -676,9 +652,6 @@ async function main() {
     + (live.liveVehicle ? `, ${live.liveVehicle.vehicleId} live` : '')
     + (live.offlineVehicle ? `, ${live.offlineVehicle.vehicleId} offline` : '')
   );
-
-  const bookings = await seedBookings(routes, vehicles, rider);
-  console.log(`Seeded ${bookings.length} bookings`);
 
   const pendingRequests = await seedPendingRequests(managers, vehicles);
   console.log(`Seeded ${pendingRequests.length} pending requests`);

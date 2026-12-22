@@ -7,7 +7,8 @@ const { createManager, createDriver } = require('./factories');
 
 // The manager dashboard is service-aware: it returns the manager's serviceType,
 // their organization name (private services), and a driverCount so the WebAdmin
-// can show a fleet/driver view for school/office managers instead of vehicles/bookings.
+// can show a fleet/driver view for school/office managers. It carries no booking
+// figures: bookings were removed as a feature on 2026-12-22.
 
 let managerToken;
 let manager;
@@ -69,5 +70,7 @@ describe('Manager dashboard (service-aware)', () => {
     expect(res.body.data.driverCount).toBe(2);
     expect(res.body.data.fleet.totalVehicles).toBe(2);
     expect(res.body.data.fleet.activeVehicles).toBe(2);
+    expect(res.body.data.fleet.bookingEnabledVehicles).toBeUndefined();
+    expect(res.body.data.bookings).toBeUndefined();
   });
 });

@@ -26,7 +26,13 @@ Pay particular attention to:
 
 ## Custom routes are not part of the public catalogue
 
-A driver-recorded route (`origin: 'RECORDED'`) is excluded from every public list, search,
-planner and stat (`listableRouteFilter`), and `GET /api/routes/:id`, `GET /api/vehicle/routes/:id/path`
+A driver-recorded route (`origin: 'RECORDED'`) is excluded from every public list, search
+and planner (`listableRouteFilter`), and `GET /api/routes/:id`, `GET /api/vehicle/routes/:id/path`
 and `GET /api/vehicle/route/:id` answer only to the people it belongs to. See
 [CUSTOM_ROUTES.md](CUSTOM_ROUTES.md) section 6 for the rule and its tests.
+
+## Removed: `GET /api/routes/stats/overview` (2026-12-22)
+
+The public route statistics read (total, active and inactive counts, average distance and time)
+was deleted with its controller function `getRoutesStats` and its test
+`tests/integration/route-stats.test.js`: no app called it. The path now answers 404.
