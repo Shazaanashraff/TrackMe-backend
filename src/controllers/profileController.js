@@ -69,9 +69,12 @@ exports.listProfiles = async (req, res, next) => {
 // Kept off the list response on purpose — see MANAGED_AVATAR_MAX_BYTES above.
 exports.getProfileAvatar = async (req, res, next) => {
   try {
+    // requireOwnProfile loads the profile without its select:false picture, so
+    // read the one field this endpoint exists for.
+    const withAvatar = await User.findById(req.targetProfile._id).select('+avatarUrl').lean();
     return res.status(200).json({
       success: true,
-      data: { avatarUrl: req.targetProfile.avatarUrl || '' }
+      data: { avatarUrl: withAvatar?.avatarUrl || '' }
     });
   } catch (error) {
     next(error);

@@ -1077,7 +1077,7 @@ exports.updateAvatar = async (req, res, next) => {
         userId,
         { avatarUrl: '' },
         { new: true }
-      );
+      ).select('+avatarUrl');
       if (!cleared) {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
@@ -1114,7 +1114,9 @@ exports.updateAvatar = async (req, res, next) => {
       userId,
       { avatarUrl: avatar },
       { new: true }
-    );
+      // avatarUrl is select:false on every account schema, so without this the
+      // returned doc carries no picture and the response says it was cleared.
+    ).select('+avatarUrl');
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
