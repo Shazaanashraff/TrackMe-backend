@@ -99,7 +99,7 @@ exports.getManagerVehicles = async (req, res, next) => {
     // populated — batch-resolve the distinct codes instead. This lets the
     // vehicles table render a route name without the manager portal having to
     // fetch the full assignable-routes list just to visit this page (issue #18).
-    const routeIds = [...new Set(vehicles.map((v) => v.routeId).filter(Boolean))];
+    const routeIds = [...new Set(vehicles.flatMap((v) => [v.routeId, v.dropRouteId]).filter(Boolean))];
     const routeById = routeIds.length
       ? new Map(
           (await Route.find({ routeId: { $in: routeIds } })
@@ -116,6 +116,8 @@ exports.getManagerVehicles = async (req, res, next) => {
       return {
         ...v,
         routeName: route ? route.routeName : null,
+        // The school-to-home journey's name, for shuttles that run a Drop too.
+        dropRouteName: v.dropRouteId ? routeById.get(v.dropRouteId)?.routeName || null : null,
         routeOrigin: route ? route.origin : null,
         routeStatus: route ? route.status : null,
         routeProgress: route && route.origin === 'RECORDED'

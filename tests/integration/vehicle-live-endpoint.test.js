@@ -4,6 +4,7 @@ const Vehicle = require('../../src/models/Vehicle');
 const VehicleLiveLocation = require('../../src/models/VehicleLiveLocation');
 const DriverEnrollment = require('../../src/models/DriverEnrollment');
 const RiderProfile = require('../../src/models/RiderProfile');
+const Route = require('../../src/models/Route');
 const { connectTestDb, clearTestDb, closeTestDb } = require('./db');
 const { createRider, createDriver, createManager, authHeader } = require('./factories');
 
@@ -188,5 +189,23 @@ describe('GET /api/manager/vehicles/live', () => {
 
     const mine = res.body.data.find((row) => row.vehicleId === vehicle.vehicleId);
     expect(mine.live).toBe(true);
+    expect(mine.vehicle).toHaveProperty('routeName');
+  });
+
+  test('names the route, so the tracking panel shows a name instead of an id', async () => {
+    await Route.create({
+      routeId: `REST-ROUTE-${stamp}`,
+      routeName: 'Morning school run',
+      source: 'Home', destination: 'School', distance: 4, fare: 0
+    });
+    await Vehicle.updateOne({ _id: vehicle._id }, { $set: { routeId: `REST-ROUTE-${stamp}` } });
+
+    const res = await request(app)
+      .get('/api/manager/vehicles/live')
+      .set(...authHeader(manager.token));
+
+    const mine = res.body.data.find((row) => row.vehicleId === vehicle.vehicleId);
+    expect(mine.vehicle.routeId).toBe(`REST-ROUTE-${stamp}`);
+    expect(mine.vehicle.routeName).toBe('Morning school run');
   });
 });

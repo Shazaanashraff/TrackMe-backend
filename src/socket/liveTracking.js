@@ -32,6 +32,10 @@ const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 // a bad clock and the server stamps `now` instead.
 const MAX_BACKDATED_START_MS = 6 * 60 * 60 * 1000;
 
+// How long after its last fix a live shift can still be picked up again by the
+// same driver's re-announce (a reconnect), instead of starting a new session.
+const RESUME_WINDOW_MS = 10 * 60 * 1000;
+
 // The moment the shift began: the driver-supplied `startedAt` when it is a sane
 // backdate (offline GO that has just reconnected), otherwise the server clock.
 function resolveStartedAt(requested, now = new Date()) {
@@ -245,9 +249,22 @@ function registerLiveTracking(io, socket) {
       }
 
       const vehicleId = vehicle.vehicleId;
-      const startedAt = resolveStartedAt(data?.startedAt);
-      const sessionId = crypto.randomUUID();
       const trip = await resolveTripLeg(vehicle, { direction: data?.direction });
+      // A driver app re-announces its shift after every reconnect. When the same
+      // driver is still live on the same journey, keep the running session and
+      // start time: a new session id reset the stop-arrival dedupe (parents got
+      // repeat "arriving" alerts) and restarted the shift clock managers see.
+      const running = await VehicleLiveLocation.findOne({ vehicleId })
+        .select('live driverId routeId sessionId startedAt receivedAt')
+        .lean();
+      const resumable = Boolean(
+        running?.live && running.sessionId && running.startedAt
+        && String(running.driverId) === String(vehicle.driverId)
+        && (running.routeId || '') === (trip.routeId || '')
+        && Date.now() - new Date(running.receivedAt || running.startedAt).getTime() < RESUME_WINDOW_MS
+      );
+      const startedAt = resumable ? new Date(running.startedAt) : resolveStartedAt(data?.startedAt);
+      const sessionId = resumable ? running.sessionId : crypto.randomUUID();
 
       // Cached so the per-fix path does no vehicle lookup at all — the previous
       // implementation read Vehicle and Route on every ping.

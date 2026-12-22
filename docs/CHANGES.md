@@ -40,6 +40,18 @@ Feeds [`CHANGELOG.md`](../CHANGELOG.md) / release notes — see [`guides/RELEASI
 - **Follow-ups / known issues:** nothing sets `Manager.activatedAt` on an existing manager any more (only the removed invite flow did), so a manager invited before it was removed keeps reading `INVITED` on the roster even after a super admin sets their password, until `activatedAt` is set by hand. The earlier entry's follow-up about `account-setup` is done by this one.
 
 
+## 2026-12-22 — Live tracking: keep the shift on reconnect; route names for the manager map
+- **Branch:** claude/project-thread-x2nlcr
+- **Modules touched:** [REALTIME](modules/REALTIME.md), [BUSES](modules/BUSES.md)
+- **What changed:**
+  - `driver:start-tracking` reuses the running `sessionId` and `startedAt` when the same driver is still live on the same journey and the last fix is under 10 minutes old. The driver app re-announces after every reconnect, and each one used to start a new session, which reset stop-arrival alerts and the shift clock.
+  - `GET /api/manager/vehicles/live` adds `vehicle.routeName`; `GET /api/manager/vehicles` adds `dropRouteName`, so the web admin shows names instead of route ids.
+- **Why:** shazaan asked for a user's-eye review of all workflows; these came out of the driver and manager walk-throughs.
+- **Contract impact:** additive fields only; web admin docs/modules/TRACKING.md and the driver app's docs/LOCATION_TRACKING.md updated in the same session. The driver app now also sends `accuracy` on `driver:location`, which this service already accepted.
+- **Tests:** tests/integration/ws/live-tracking.test.js, tests/integration/vehicle-live-endpoint.test.js, tests/integration/manager-vehicle-create.test.js.
+- **Docs updated:** docs/modules/REALTIME.md, TESTING_GUIDE rows. No model or field added, so no sandbox seed change.
+- **Follow-ups / known issues:** none.
+
 ## 2026-12-22: Merge the vehicle pairing branch, with its tests brought up to date
 - **Branch:** claude/project-thread-uthd8v (carries Viz Hunter's `feat/custom-route-pickup-drop`, e9f0b21 + e5777ad)
 - **Modules touched:** [ADMIN.md](modules/ADMIN.md), shuttle assignment ([SHUTTLE_ROLLOUT.md](SHUTTLE_ROLLOUT.md))

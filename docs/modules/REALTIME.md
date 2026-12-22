@@ -194,8 +194,12 @@ offline, the client holds the shift locally and, on reconnect, calls `driver:sta
 `docs/LOCATION_TRACKING.md` §"Offline go-on-duty"). The handler honours it when it is inside
 `[now − 6h, now]` and stamps `now` otherwise, so `startedAt`, `tripId` (`dayTripId(vehicleId,
 startedAt)`), and any duration computed from them reflect the shift rather than the reconnect. This
-start is not idempotent — a replayed `start-tracking` still mints a fresh `sessionId` and
-re-broadcasts `DRIVER_STARTED` — but the client only sends it once per pending shift.
+start re-broadcasts `DRIVER_STARTED` each time. Since 2026-12-22 it **keeps the running session**
+when the same driver is still live on the same journey (`routeId`) and the last fix is under 10
+minutes old (`RESUME_WINDOW_MS`): the existing `sessionId` and `startedAt` are reused instead of
+minting new ones. The driver app re-announces after every reconnect, and a fresh session reset the
+stop-arrival dedupe (repeat "arriving" alerts to parents) and the shift clock managers see. A
+journey ended with `driver:stop-tracking` (`live: false`) always starts a fresh session.
 
 **Rate limiting is sized to the client's known burst, not a round number.**
 `driver:location` allows 60/s per socket. `useLocationBroadcast` throttles to roughly one fix every
@@ -230,7 +234,7 @@ For a late joiner, a list screen, or a manager map's polling fallback:
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | `GET` | `/api/vehicle/:vehicleId/live?riderId=` | `protect` | Same authorization as `vehicle:subscribe`, role-branched in the controller. `riderId` required for role `user`. Mounted above the bare `/:vehicleId` route. |
-| `GET` | `/api/manager/vehicles/live` | `protect`, `requireManager` | Every vehicle in the caller's fleet with its current position — the fleet itself is the authorization boundary. |
+| `GET` | `/api/manager/vehicles/live` | `protect`, `requireManager` | Every vehicle in the caller's fleet with its current position — the fleet itself is the authorization boundary. `vehicle.routeName` (since 2026-12-22) names the vehicle's route so the tracking panel shows a name, not an id. |
 
 Both are pure reads; neither emits.
 

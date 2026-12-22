@@ -5,6 +5,8 @@ This guide maps backend behaviors to tests and indicates when to update tests.
 ## Error Handling
 | Item | Test type | Test file | Cases covered | Update when |
 |---|---|---|---|---|
+| Reconnect re-announce keeps the shift | integration (ws) | tests/integration/ws/live-tracking.test.js | a second `driver:start-tracking` while live on the same journey returns the same `sessionId` and `startedAt`; after `driver:stop-tracking` a new session starts | the resume rule or window changes |
+| Fleet live route name, vehicles Drop name | integration | tests/integration/vehicle-live-endpoint.test.js, tests/integration/manager-vehicle-create.test.js | `GET /api/manager/vehicles/live` returns `vehicle.routeName`; `GET /api/manager/vehicles` returns `dropRouteName` (null without a Drop route) | the response shapes change |
 | middleware/errorHandler | unit (no DB) | tests/unit/errorHandler.test.js | a Mongoose `CastError` returns a clean 400 without echoing the raw invalid value; an unhandled (statusCode 500) error's message is masked to a generic string when `NODE_ENV=production`, but shown as-is outside production; a deliberate `ApiError` (statusCode < 500) always shows its own message, even in production | issue #65 — the production message-masking rule, or the CastError branch, changes |
 
 ## Auth

@@ -213,6 +213,23 @@ describe('driver broadcasting', () => {
     expect(staleStamp).toBeLessThanOrEqual(Date.now() + 1000);
   });
 
+  it('a reconnect re-announce keeps the running session and start time', async () => {
+    const driverClient = await connect(driver.token);
+    const first = await emit(driverClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
+    expect(first.success).toBe(true);
+
+    const again = await emit(driverClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
+    expect(again.success).toBe(true);
+    expect(again.data.sessionId).toBe(first.data.sessionId);
+    expect(again.data.startedAt).toBe(first.data.startedAt);
+
+    // A journey that was ended properly starts a fresh session next time.
+    await emit(driverClient, 'driver:stop-tracking', { vehicleId: vehicle.vehicleId });
+    const next = await emit(driverClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
+    expect(next.success).toBe(true);
+    expect(next.data.sessionId).not.toBe(first.data.sessionId);
+  });
+
   it('a second fix overwrites rather than appending', async () => {
     const driverClient = await connect(driver.token);
     await emit(driverClient, 'driver:start-tracking', { vehicleId: vehicle.vehicleId });
