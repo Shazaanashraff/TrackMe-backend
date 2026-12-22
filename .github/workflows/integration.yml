@@ -49,6 +49,7 @@ jobs:
           DRIVER_ENROLLMENT_KEY_SECRET: ci-integration-enrollment-secret-not-used-anywhere-else
 
       - name: Shuttle assignment (node --test, own in-memory MongoDB)
+        if: always()
         run: node --test tests/shuttle-assignment.integration.test.js
         env:
           NODE_ENV: test
